@@ -1,0 +1,13 @@
+spring:
+  web:
+    resources:
+      add-mappings: false
+logging:
+  level:
+    org.hibernate.SQL: info           # SQL 로그 출력 레벨
+    org.hibernate.orm.jdbc.bind: info # SQL 파라미터 값 노출 설정
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
