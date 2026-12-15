@@ -1,0 +1,11 @@
+# 로컬 개발 전용 설정. ./gradlew bootRun은 다른 프로필을 지정하지 않으면 이 프로필로 실행된다.
+# SQL 파라미터 값에는 개인정보가 섞일 수 있으므로 이 파일 밖(기본·운영 설정)에서는 출력하지 않는다.
+spring:
+  jpa:
+    properties:
+      hibernate:
+        format_sql: true
+logging:
+  level:
+    org.hibernate.SQL: debug
+    org.hibernate.orm.jdbc.bind: trace

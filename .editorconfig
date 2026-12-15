@@ -1,0 +1,31 @@
+# 편집기 공통 설정. IntelliJ IDEA는 기본 지원하고, VS Code는 EditorConfig 확장이 필요하다.
+# 규칙은 CONTRIBUTING.md의 "코드 규칙"과 같다.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# Java·Gradle: 탭 (Spring 공식 스타일)
+[*.{java,gradle}]
+indent_style = tab
+indent_size = 4
+tab_width = 4
+
+# YAML은 문법상 탭을 쓸 수 없다.
+[*.{yml,yaml}]
+indent_style = space
+indent_size = 2
+
+[*.{json,md}]
+indent_style = space
+indent_size = 2
+
+# Markdown은 줄 끝 공백 두 칸이 줄바꿈이므로 지우지 않는다.
+[*.md]
+trim_trailing_whitespace = false
+
+[*.{bat,cmd}]
+end_of_line = crlf

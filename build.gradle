@@ -44,6 +44,11 @@ tasks.named('test') {
 	systemProperty 'user.timezone', 'Asia/Seoul'
 }
 
+// 로컬 실행은 SQL 로그가 켜진 local 프로필을 기본으로 쓴다. SPRING_PROFILES_ACTIVE를 지정하면 그 값이 우선한다.
+tasks.named('bootRun') {
+	systemProperty 'spring.profiles.default', 'local'
+}
+
 tasks.named('jar') {
 	enabled = false
 }
