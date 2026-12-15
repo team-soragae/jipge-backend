@@ -16,7 +16,15 @@ spring:
         format_sql: true
   jackson:
     time-zone: Asia/Seoul
+jipge:
+  cors:
+    # 요청을 허용할 프론트엔드 출처. 여러 개는 쉼표로 구분한다. 기본값은 로컬 Vite 개발 서버다.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
 logging:
+  pattern:
+    # 모든 로그에 요청 추적 ID를 붙인다. 값은 RequestIdFilter가 MDC(requestId)에 등록하며,
+    # 요청 밖(서버 시작·종료, 스케줄러 등)의 로그는 jipge-ai와 같이 "-"로 표시한다.
+    correlation: "[rid=%X{requestId:--}] "
   level:
     org.hibernate.SQL: debug # SQL 로그 출력 레벨
     org.hibernate.orm.jdbc.bind: trace # SQL 파라미터 값 노출 설정

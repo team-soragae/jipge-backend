@@ -1,0 +1,310 @@
+package com.soragae.jipge.global.exception;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasKey;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.soragae.jipge.global.logging.RequestIds;
+
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ConstraintViolationException;
+import jakarta.validation.Valid;
+import jakarta.validation.Validation;
+import jakarta.validation.Validator;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+
+/**
+ * {@link GlobalExceptionHandler}가 예외 종류별로 올바른 상태와 공통 오류 응답을 만드는지 검증한다.
+ * 테스트 전용 컨트롤러가 던진 예외가 실제 흐름(필터 → 컨트롤러 → 예외 처리기)을 거친 응답을 확인한다. (DB 불필요)
+ */
+@WebMvcTest
+@Import(GlobalExceptionHandlerTest.TestController.class)
+@ExtendWith(OutputCaptureExtension.class)
+class GlobalExceptionHandlerTest {
+
+	private static final String BASE = "/test/errors";
+
+	/** 응답 본문의 request_id와 비교하기 위해 모든 요청에 같은 요청 ID를 넣는다. */
+	private static final String REQUEST_ID = "trace-error";
+
+	/** 응답과 로그에 노출되면 안 되는 내부 정보를 흉내 낸 값. */
+	private static final String SECRET = "db-password-1234";
+
+	@Autowired
+	private MockMvc mockMvc;
+
+	// ----- BusinessException -----
+
+	@Test
+	void BusinessException은_오류_코드의_상태와_기본_메시지로_응답한다() throws Exception {
+		// when
+		ResultActions result = mockMvc.perform(get(BASE + "/not-found").header(RequestIds.HEADER, REQUEST_ID));
+
+		// then
+		assertErrorResponse(result, HttpStatus.NOT_FOUND, "NOT_FOUND")
+			.andExpect(jsonPath("$.message").value("요청한 리소스를 찾을 수 없습니다."))
+			.andExpect(jsonPath("$.detail").isEmpty());
+	}
+
+	@Test
+	void 도메인_오류_코드와_지정한_메시지_추가_정보로_응답한다(CapturedOutput output) throws Exception {
+		// when: 도메인 패키지에 정의된 오류 코드를 흉내 낸 TestErrorCode로 예외를 던진다
+		ResultActions result = mockMvc.perform(get(BASE + "/domain").header(RequestIds.HEADER, REQUEST_ID));
+
+		// then: global을 수정하지 않고 추가한 오류 코드도 같은 형식으로 응답된다
+		assertErrorResponse(result, HttpStatus.CONFLICT, "DUPLICATE_MEMBER")
+			.andExpect(jsonPath("$.message").value("이미 가입한 회원입니다."))
+			.andExpect(jsonPath("$.detail.provider").value("kakao"));
+
+		// then: 4xx는 WARN 레벨로 코드와 메시지만 남긴다
+		assertThat(output.getOut()).contains("WARN").contains("DUPLICATE_MEMBER: 이미 가입한 회원입니다.");
+	}
+
+	@Test
+	void 원인_예외를_감싼_5xx_BusinessException은_원인을_응답에_노출하지_않고_로그에만_남긴다(CapturedOutput output)
+			throws Exception {
+		// when
+		ResultActions result = mockMvc.perform(get(BASE + "/external").header(RequestIds.HEADER, REQUEST_ID));
+
+		// then
+		assertErrorResponse(result, HttpStatus.BAD_GATEWAY, "EXTERNAL_API_ERROR")
+			.andExpect(jsonPath("$.message").value("외부 서비스 호출에 실패했습니다."));
+		assertThat(result.andReturn().getResponse().getContentAsString()).doesNotContain(SECRET);
+		assertThat(output.getOut()).contains("ERROR").contains("[rid=" + REQUEST_ID + "]").contains(SECRET);
+	}
+
+	// ----- 검증 실패 (422) -----
+
+	@Test
+	void 요청_본문_검증에_실패하면_422와_실패한_필드_목록으로_응답한다() throws Exception {
+		// given: name은 공백, age는 최솟값(1) 미만
+		String body = """
+				{ "name": " ", "age": 0 }
+				""";
+
+		// when
+		ResultActions result = mockMvc.perform(post(BASE + "/body").header(RequestIds.HEADER, REQUEST_ID)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(body));
+
+		// then: 두 필드가 모두 담기고, 사용자가 보낸 값(rejected value)은 담기지 않는다
+		assertErrorResponse(result, HttpStatus.UNPROCESSABLE_CONTENT, "VALIDATION_ERROR")
+			.andExpect(jsonPath("$.message").value("요청 값이 올바르지 않습니다."))
+			.andExpect(jsonPath("$.detail.length()").value(2))
+			.andExpect(jsonPath("$.detail[?(@.field == 'name')].message").isNotEmpty())
+			.andExpect(jsonPath("$.detail[?(@.field == 'age')].message").isNotEmpty())
+			.andExpect(jsonPath("$.detail[0].rejectedValue").doesNotExist());
+	}
+
+	@Test
+	void 파라미터_검증에_실패하면_422와_파라미터_이름으로_응답한다() throws Exception {
+		// when: page는 1 이상이어야 한다
+		ResultActions result = mockMvc.perform(get(BASE + "/param").queryParam("page", "0")
+			.header(RequestIds.HEADER, REQUEST_ID));
+
+		// then
+		assertErrorResponse(result, HttpStatus.UNPROCESSABLE_CONTENT, "VALIDATION_ERROR")
+			.andExpect(jsonPath("$.detail[0].field").value("page"))
+			.andExpect(jsonPath("$.detail[0].message").isNotEmpty());
+	}
+
+	@Test
+	void ConstraintViolationException은_422와_마지막_경로_이름으로_응답한다() throws Exception {
+		// when: @Validated 클래스에서 발생하는 예외를 컨트롤러가 직접 던진다
+		ResultActions result = mockMvc.perform(get(BASE + "/constraint").header(RequestIds.HEADER, REQUEST_ID));
+
+		// then: "name"처럼 필드 이름만 담기고, 앞쪽 경로(메서드·파라미터 이름)는 담기지 않는다
+		assertErrorResponse(result, HttpStatus.UNPROCESSABLE_CONTENT, "VALIDATION_ERROR")
+			.andExpect(jsonPath("$.detail[0].field").value("name"));
+	}
+
+	// ----- Spring MVC 표준 예외 -----
+
+	@Test
+	void 잘못된_JSON은_400_BAD_REQUEST로_응답한다() throws Exception {
+		// when
+		ResultActions result = mockMvc.perform(post(BASE + "/body").header(RequestIds.HEADER, REQUEST_ID)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{ \"name\": "));
+
+		// then: 파싱 오류 메시지(내부 구현 정보)는 응답에 담기지 않는다
+		assertErrorResponse(result, HttpStatus.BAD_REQUEST, "BAD_REQUEST")
+			.andExpect(jsonPath("$.message").value("잘못된 요청입니다."));
+	}
+
+	@Test
+	void 필수_파라미터가_없으면_400_BAD_REQUEST로_응답한다() throws Exception {
+		// when: page 파라미터 없이 요청
+		ResultActions result = mockMvc.perform(get(BASE + "/param").header(RequestIds.HEADER, REQUEST_ID));
+
+		// then
+		assertErrorResponse(result, HttpStatus.BAD_REQUEST, "BAD_REQUEST");
+	}
+
+	@Test
+	void 없는_경로는_404_NOT_FOUND로_응답한다() throws Exception {
+		// when
+		ResultActions result = mockMvc.perform(get(BASE + "/no-such-path").header(RequestIds.HEADER, REQUEST_ID));
+
+		// then
+		assertErrorResponse(result, HttpStatus.NOT_FOUND, "NOT_FOUND");
+	}
+
+	@Test
+	void 지원하지_않는_메서드는_405와_Allow_헤더로_응답한다() throws Exception {
+		// when: GET만 지원하는 경로에 DELETE 요청
+		ResultActions result = mockMvc.perform(delete(BASE + "/not-found").header(RequestIds.HEADER, REQUEST_ID));
+
+		// then: Spring이 정한 Allow 헤더가 그대로 유지된다
+		assertErrorResponse(result, HttpStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED")
+			.andExpect(header().string("Allow", "GET"));
+	}
+
+	@Test
+	void 공통_오류_코드가_없는_상태는_HTTP_ERROR로_응답한다() throws Exception {
+		// when: JSON만 받는 경로에 text/plain 요청 (415)
+		ResultActions result = mockMvc.perform(post(BASE + "/body").header(RequestIds.HEADER, REQUEST_ID)
+			.contentType(MediaType.TEXT_PLAIN)
+			.content("hello"));
+
+		// then
+		assertErrorResponse(result, HttpStatus.UNSUPPORTED_MEDIA_TYPE, CommonErrorCode.HTTP_ERROR_CODE)
+			.andExpect(jsonPath("$.message").value(CommonErrorCode.HTTP_ERROR_MESSAGE));
+	}
+
+	// ----- 예상하지 못한 예외 -----
+
+	@Test
+	void 예상하지_못한_예외는_500으로_응답하고_내부_정보를_노출하지_않는다(CapturedOutput output) throws Exception {
+		// when
+		ResultActions result = mockMvc.perform(get(BASE + "/unexpected").header(RequestIds.HEADER, REQUEST_ID));
+
+		// then: 응답에는 정해 둔 메시지만 담긴다
+		assertErrorResponse(result, HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR")
+			.andExpect(jsonPath("$.message").value("서버 내부 오류가 발생했습니다."));
+		assertThat(result.andReturn().getResponse().getContentAsString())
+			.doesNotContain(SECRET)
+			.doesNotContain("IllegalStateException");
+
+		// then: 원인은 요청 ID와 함께 ERROR 로그로 남는다
+		assertThat(output.getOut()).contains("[rid=" + REQUEST_ID + "]").contains("Unhandled exception").contains(SECRET);
+	}
+
+	/** 공통 형식 검증: 상태·코드, 네 필드 존재({@code detail}은 null이어도 존재), snake_case {@code request_id} 일치. */
+	private ResultActions assertErrorResponse(ResultActions result, HttpStatus expectedStatus, String expectedCode)
+			throws Exception {
+		return result.andExpect(status().is(expectedStatus.value()))
+			.andExpect(header().string(RequestIds.HEADER, REQUEST_ID))
+			.andExpect(jsonPath("$.code").value(expectedCode))
+			.andExpect(jsonPath("$.message").isNotEmpty())
+			.andExpect(jsonPath("$", hasKey("detail")))
+			.andExpect(jsonPath("$.request_id").value(REQUEST_ID))
+			.andExpect(jsonPath("$.requestId").doesNotExist());
+	}
+
+	/** 도메인 패키지에서 {@link ErrorCode}를 구현하는 방식을 흉내 낸 테스트용 오류 코드. */
+	enum TestErrorCode implements ErrorCode {
+
+		DUPLICATE_MEMBER(HttpStatus.CONFLICT, "이미 가입한 회원입니다.");
+
+		private final HttpStatus status;
+
+		private final String message;
+
+		TestErrorCode(HttpStatus status, String message) {
+			this.status = status;
+			this.message = message;
+		}
+
+		@Override
+		public HttpStatus status() {
+			return status;
+		}
+
+		@Override
+		public String code() {
+			return name();
+		}
+
+		@Override
+		public String message() {
+			return message;
+		}
+
+	}
+
+	record TestRequest(@NotBlank String name, @Min(1) int age) {
+	}
+
+	/** 상황별 예외를 던지는 테스트 전용 컨트롤러. */
+	@RestController
+	static class TestController {
+
+		private final Validator validator = Validation.buildDefaultValidatorFactory().getValidator();
+
+		@GetMapping(BASE + "/not-found")
+		String notFound() {
+			throw new BusinessException(CommonErrorCode.NOT_FOUND);
+		}
+
+		@GetMapping(BASE + "/domain")
+		String domain() {
+			throw new BusinessException(TestErrorCode.DUPLICATE_MEMBER, "이미 가입한 회원입니다.",
+					Map.of("provider", "kakao"));
+		}
+
+		@GetMapping(BASE + "/external")
+		String external() {
+			throw new BusinessException(CommonErrorCode.EXTERNAL_API_ERROR, new IllegalStateException(SECRET));
+		}
+
+		@PostMapping(BASE + "/body")
+		String body(@Valid @RequestBody TestRequest request) {
+			return "ok";
+		}
+
+		@GetMapping(BASE + "/param")
+		String param(@RequestParam @Min(1) int page) {
+			return "ok";
+		}
+
+		@GetMapping(BASE + "/constraint")
+		String constraint() {
+			Set<ConstraintViolation<TestRequest>> violations = validator.validate(new TestRequest("", 1));
+			throw new ConstraintViolationException(violations);
+		}
+
+		@GetMapping(BASE + "/unexpected")
+		String unexpected() {
+			throw new IllegalStateException(SECRET);
+		}
+
+	}
+
+}
