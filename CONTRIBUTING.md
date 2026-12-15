@@ -137,7 +137,8 @@ feat(global)!: 공통 오류 응답 형식 변경
    git push -u origin feat/12-member-signup
    ```
    - 테스트는 실제 DB에 접속합니다. jipge-infra의 DB를 켜고 `.env`를 준비한 뒤 실행합니다. (README 참고)
-   - 💡 포맷 자동 검사(Spotless 등)와 EditorConfig는 포맷 스타일이 확정되면 추가합니다.
+   - 들여쓰기·줄바꿈 등 편집기 설정은 `.editorconfig`를 따릅니다. IntelliJ IDEA는 기본 지원하고, VS Code는 EditorConfig 확장을 설치합니다.
+   - 💡 포맷 자동 검사(Spotless 등)는 CI 구성 때 함께 검토합니다.
 2. 💡 완료 기준(Definition of Done)을 확인합니다.
    - [ ] 요구사항과 검수 기준 충족
    - [ ] 정상·오류·경계값 테스트 완료
@@ -227,7 +228,7 @@ feat(global)!: 공통 오류 응답 형식 변경
 | 상수 | UPPER_SNAKE_CASE | `MAX_UPLOAD_SIZE` |
 | 클래스 역할 | 역할 접미사 | `Controller`, `Service`, `Repository`, `Request`, `Response` |
 | 테스트 클래스 | `<대상>Test` | `MemberServiceTest` |
-| 들여쓰기 | 공백 4칸, 탭 금지 | |
+| 들여쓰기 | 탭 (Spring 공식 스타일) | `.editorconfig`가 편집기에 자동 적용 |
 | 줄 길이 | 120자 권장 | 포맷터를 정하면 그 설정 우선 |
 | 설정 파일(YAML) | 공백 2칸, 탭 금지 | `application.yaml` |
 
@@ -307,5 +308,5 @@ AI 서버(jipge-ai)는 프론트엔드가 직접 호출하기도 하고, 백엔�
 - 환경별 설정은 프로필별 설정 파일로 나눕니다(`application-prod.yaml` 등). 설정 파일에는 비밀정보를 적지 않고 `${변수}`로 환경 변수에서 읽습니다.
 - 실제 사용자 정보, 실제 계약서·등기부 원본은 코드, 테스트, Issue, PR, 로그에 올리지 않습니다.
 - 사용자 메시지 전체, 소득·자산, 원본 문서, 토큰과 API Key를 기본 로그에 남기지 않습니다.
-- SQL 파라미터 값을 출력하는 로그(`org.hibernate.orm.jdbc.bind: trace`)는 로컬 개발용입니다. 운영 설정(`application-prod.yaml`)에서는 `info`로 낮춰 값이 출력되지 않게 합니다.
+- SQL과 SQL 파라미터 값을 출력하는 로그는 로컬 개발용 `local` 프로필(`application-local.yaml`)에만 둡니다. 기본 설정은 값을 출력하지 않으므로, 프로필을 지정하지 않고 실행해도 개인정보가 로그에 남지 않습니다. `./gradlew bootRun`은 다른 프로필을 지정하지 않으면 `local`로 실행됩니다.
 - 비밀정보가 커밋되었다면 **즉시 폐기하고 재발급**한 뒤 노출 범위를 확인합니다. 커밋 삭제만으로는 해결되지 않습니다.

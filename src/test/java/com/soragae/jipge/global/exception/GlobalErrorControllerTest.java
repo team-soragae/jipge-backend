@@ -77,7 +77,7 @@ class GlobalErrorControllerTest {
 		// when: 컨테이너가 413(요청 본문이 너무 큼)으로 넘겨준 상황
 		mockMvc.perform(errorDispatch(413))
 			// then
-			.andExpect(status().isPayloadTooLarge())
+			.andExpect(status().isContentTooLarge())
 			.andExpect(jsonPath("$.code").value(CommonErrorCode.HTTP_ERROR_CODE));
 	}
 
