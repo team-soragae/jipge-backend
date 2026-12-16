@@ -1,3 +1,7 @@
+server:
+  # Nginx가 HTTPS를 처리하고 HTTP로 넘기므로, X-Forwarded-* 헤더로 원래 주소(https, 도메인)를 복원한다.
+  # 그래야 소셜 로그인 콜백 주소({baseUrl})가 제공자 콘솔에 등록한 https 주소와 같아진다. 내부망(사설 IP) 프록시만 신뢰한다.
+  forward-headers-strategy: native
 spring:
   web:
     resources:
