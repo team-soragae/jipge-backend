@@ -1,0 +1,46 @@
+package com.soragae.jipge.global.config;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
+
+/**
+ * Spring Security 공통 설정.
+ *
+ * <p>인증은 Spring이 발급하는 JWT 쿠키로 하므로(D-08) Security의 세션 기반 기본 기능은 끄고 필요한 것만 연결한다.
+ * <ul>
+ *   <li>권한 규칙(로그인 전용 기능 차단, 본인 리소스 확인, ADMIN)과 CSRF 이중 제출 검사는 #10에서 추가한다. 그 전까지는
+ *       모든 요청을 허용하고, Security 기본 CSRF 검사(세션 토큰 방식)는 명세의 쿠키 이중 제출 방식과 달라 끈다.</li>
+ *   <li>인증 결과({@code SecurityContext})를 HTTP 세션에 저장하지 않고 요청 안에서만 쓴다. 세션에 저장하면
+ *       {@code JSESSIONID}만으로 로그인 상태가 유지되어 JWT 쿠키와 별개의 인증 수단이 생기기 때문이다.</li>
+ *   <li>기본 로그인 화면, HTTP Basic, 로그아웃 엔드포인트, 요청 저장(로그인 후 원래 요청 재실행)은 쓰지 않는다.
+ *       로그인 후 이동할 화면은 소셜 로그인 처리에서 {@code returnTo}로 정한다.</li>
+ *   <li>CORS는 Security보다 앞선 필터({@link CorsConfig})가 처리한다. Spring Security 7은 CORS 설정 빈이 있으면
+ *       {@code http.cors()}를 자동으로 적용하는데, 이 필터가 사전 요청(OPTIONS)까지 이미 처리하므로 Security 쪽은 끈다.</li>
+ * </ul>
+ *
+ * <p>소셜 로그인 설정은 회원 인증 도메인이 {@code Customizer<OAuth2LoginConfigurer<HttpSecurity>>} 빈으로 제공하며,
+ * Spring Security 7이 같은 타입의 {@code HttpSecurity} 메서드({@code oauth2Login})에 자동으로 적용한다. 그래서 공통
+ * 설정은 도메인 코드에 의존하지 않고, 웹 계층 슬라이스 테스트처럼 해당 빈이 없으면 소셜 로그인 없이 동작한다.
+ */
+@Configuration(proxyBeanMethods = false)
+public class SecurityConfig {
+
+	@Bean
+	public SecurityFilterChain securityFilterChain(HttpSecurity http) {
+		http.cors(AbstractHttpConfigurer::disable)
+			.csrf(AbstractHttpConfigurer::disable)
+			.httpBasic(AbstractHttpConfigurer::disable)
+			.formLogin(AbstractHttpConfigurer::disable)
+			.logout(AbstractHttpConfigurer::disable)
+			.requestCache(AbstractHttpConfigurer::disable)
+			.securityContext((context) -> context
+				.securityContextRepository(new RequestAttributeSecurityContextRepository()))
+			.authorizeHttpRequests((authorize) -> authorize.anyRequest().permitAll());
+		return http.build();
+	}
+
+}

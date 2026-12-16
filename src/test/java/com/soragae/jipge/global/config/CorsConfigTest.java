@@ -22,7 +22,7 @@ import com.soragae.jipge.global.logging.RequestIds;
  * {@code @WebMvcTest}는 일반 {@code @Configuration}을 불러오지 않으므로 {@link CorsConfig}를 직접 등록한다.
  */
 @WebMvcTest(properties = "jipge.cors.allowed-origins=" + CorsConfigTest.ALLOWED_ORIGIN + ",http://second.test")
-@Import({ CorsConfig.class, CorsConfigTest.TestController.class })
+@Import({ CorsConfig.class, SecurityConfig.class, CorsConfigTest.TestController.class })
 class CorsConfigTest {
 
 	static final String ALLOWED_ORIGIN = "http://allowed.test";

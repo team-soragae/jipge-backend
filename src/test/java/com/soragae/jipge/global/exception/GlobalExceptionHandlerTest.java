@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.soragae.jipge.global.config.SecurityConfig;
 import com.soragae.jipge.global.logging.RequestIds;
 import com.soragae.jipge.global.response.ErrorResponse;
 
@@ -43,7 +44,7 @@ import jakarta.validation.constraints.NotBlank;
  * 테스트 전용 컨트롤러가 던진 예외가 실제 흐름(필터 → 컨트롤러 → 예외 처리기)을 거친 응답을 확인한다. (DB 불필요)
  */
 @WebMvcTest
-@Import(GlobalExceptionHandlerTest.TestController.class)
+@Import({ SecurityConfig.class, GlobalExceptionHandlerTest.TestController.class })
 @ExtendWith(OutputCaptureExtension.class)
 class GlobalExceptionHandlerTest {
 
