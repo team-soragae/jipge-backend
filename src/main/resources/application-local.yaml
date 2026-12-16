@@ -5,6 +5,10 @@ spring:
     properties:
       hibernate:
         format_sql: true
+jipge:
+  frontend:
+    # 로컬은 프론트엔드(Vite)와 서버의 포트가 달라 로그인 후 프론트엔드 주소로 이동해야 한다.
+    base-url: ${FRONTEND_BASE_URL:http://localhost:5173}
 logging:
   level:
     org.hibernate.SQL: debug
