@@ -36,6 +36,22 @@ jipge:
   frontend:
     # 로그인 후 리다이렉트할 프론트엔드 주소. 운영은 Nginx가 한 도메인으로 제공하므로 비워 두고 상대 경로로 이동한다.
     base-url: ${FRONTEND_BASE_URL:}
+  auth:
+    # 회원 인증(D-08). issuer·audience·쿠키 이름은 FastAPI가 같은 값으로 검증하므로 AI 담당과 함께 바꾼다.
+    jwt:
+      # RS256 서명용 RSA 개인키(PKCS#8). 운영은 필수이며, 없으면 서버가 시작되지 않는다.
+      private-key: ${JWT_PRIVATE_KEY:}
+      ephemeral-key-allowed: false
+      issuer: jipge-backend
+      audience: jipge
+      session-ttl: 30m
+    refresh:
+      ttl: 14d
+      # 여러 탭이 동시에 재발급할 때, 이미 회전된 리프레시 토큰을 받아 주는 시간
+      reuse-grace: 10s
+    cookie:
+      # __Host-·__Secure- 접두어와 Secure 속성. HTTPS에서만 저장되므로 로컬 HTTP에서는 끈다.
+      secure: true
 springdoc:
   # API가 참조하지 않는 스키마(오류 응답 형식)도 문서에 남긴다. (OpenApiConfig 참고)
   remove-broken-reference-definitions: false

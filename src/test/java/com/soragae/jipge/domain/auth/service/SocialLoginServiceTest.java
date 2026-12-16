@@ -15,6 +15,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import com.soragae.jipge.domain.member.dto.LoginMember;
 import com.soragae.jipge.domain.member.dto.SocialAccount;
 import com.soragae.jipge.domain.member.entity.AuthProvider;
+import com.soragae.jipge.domain.member.entity.MemberRole;
 import com.soragae.jipge.domain.member.entity.MemberStatus;
 import com.soragae.jipge.domain.member.service.MemberRegistrationService;
 
@@ -34,7 +35,7 @@ class SocialLoginServiceTest {
 	@Test
 	void 가입한_계정이면_가입하지_않고_기존_회원을_돌려준다() {
 		// given
-		LoginMember existing = new LoginMember(1L, MemberStatus.ACTIVE, false);
+		LoginMember existing = new LoginMember(1L, MemberRole.USER, MemberStatus.ACTIVE, false);
 		given(memberRegistrationService.findBySocialAccount(AuthProvider.GOOGLE, "google-sub"))
 			.willReturn(Optional.of(existing));
 
@@ -49,7 +50,7 @@ class SocialLoginServiceTest {
 	@Test
 	void 처음_로그인한_계정이면_가입시킨다() {
 		// given
-		LoginMember registered = new LoginMember(2L, MemberStatus.PENDING, true);
+		LoginMember registered = new LoginMember(2L, MemberRole.USER, MemberStatus.PENDING, true);
 		given(memberRegistrationService.findBySocialAccount(AuthProvider.GOOGLE, "google-sub"))
 			.willReturn(Optional.empty());
 		given(memberRegistrationService.register(ACCOUNT)).willReturn(registered);
@@ -64,7 +65,7 @@ class SocialLoginServiceTest {
 	@Test
 	void 동시에_가입되어_고유_제약에_걸리면_먼저_가입한_회원으로_로그인한다() {
 		// given: 조회할 때는 없었지만, 가입하는 사이 다른 요청이 먼저 가입시켰다
-		LoginMember concurrent = new LoginMember(3L, MemberStatus.PENDING, false);
+		LoginMember concurrent = new LoginMember(3L, MemberRole.USER, MemberStatus.PENDING, false);
 		given(memberRegistrationService.findBySocialAccount(AuthProvider.GOOGLE, "google-sub"))
 			.willReturn(Optional.empty(), Optional.of(concurrent));
 		given(memberRegistrationService.register(ACCOUNT))

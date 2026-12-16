@@ -60,7 +60,7 @@ public class MemberRegistrationService {
 	public Optional<LoginMember> findBySocialAccount(AuthProvider provider, String providerUid) {
 		return memberIdentityRepository.findByProviderAndProviderUid(provider, providerUid)
 			.map(MemberIdentity::getMember)
-			.map((member) -> new LoginMember(requireId(member), member.getStatus(), false));
+			.map((member) -> new LoginMember(requireId(member), member.getRole(), member.getStatus(), false));
 	}
 
 	/**
@@ -88,7 +88,7 @@ public class MemberRegistrationService {
 		// 고유 제약 위반을 커밋 시점이 아니라 여기서 드러내 호출하는 쪽이 같은 예외 타입으로 처리하게 한다.
 		memberIdentityRepository
 			.saveAndFlush(new MemberIdentity(member, account.provider(), account.providerUid()));
-		return new LoginMember(requireId(member), member.getStatus(), true);
+		return new LoginMember(requireId(member), member.getRole(), member.getStatus(), true);
 	}
 
 	static String toNickname(@Nullable String name) {

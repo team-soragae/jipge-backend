@@ -30,7 +30,7 @@ import jakarta.servlet.RequestDispatcher;
  * <p>MockMvc는 ERROR dispatch를 재현하지 않으므로 {@link #errorDispatch}로 그 상태(오류 속성 + 원래 요청 ID 속성,
  * 비어 있는 MDC)를 직접 만든다.
  */
-@WebMvcTest
+@WebMvcTest(GlobalErrorController.class)
 @Import(SecurityConfig.class)
 @ExtendWith(OutputCaptureExtension.class)
 class GlobalErrorControllerTest {

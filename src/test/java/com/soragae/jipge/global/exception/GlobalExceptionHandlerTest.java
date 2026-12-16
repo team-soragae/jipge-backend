@@ -43,7 +43,7 @@ import jakarta.validation.constraints.NotBlank;
  * {@link GlobalExceptionHandler}가 예외 종류별로 올바른 상태와 공통 오류 응답을 만드는지 검증한다.
  * 테스트 전용 컨트롤러가 던진 예외가 실제 흐름(필터 → 컨트롤러 → 예외 처리기)을 거친 응답을 확인한다. (DB 불필요)
  */
-@WebMvcTest
+@WebMvcTest(GlobalExceptionHandlerTest.TestController.class)
 @Import({ SecurityConfig.class, GlobalExceptionHandlerTest.TestController.class })
 @ExtendWith(OutputCaptureExtension.class)
 class GlobalExceptionHandlerTest {

@@ -26,7 +26,7 @@ import com.soragae.jipge.global.config.SecurityConfig;
 /**
  * {@link RequestIdFilter}의 요청 ID 결정·전달·정리와 요청 로그를 검증한다. (DB 불필요)
  */
-@WebMvcTest
+@WebMvcTest(RequestIdFilterTest.TestController.class)
 @Import({ SecurityConfig.class, RequestIdFilterTest.TestController.class })
 @ExtendWith(OutputCaptureExtension.class)
 class RequestIdFilterTest {

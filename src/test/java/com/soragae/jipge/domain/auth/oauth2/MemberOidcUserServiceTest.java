@@ -28,6 +28,7 @@ import com.soragae.jipge.domain.auth.service.SocialLoginService;
 import com.soragae.jipge.domain.member.dto.LoginMember;
 import com.soragae.jipge.domain.member.dto.SocialAccount;
 import com.soragae.jipge.domain.member.entity.AuthProvider;
+import com.soragae.jipge.domain.member.entity.MemberRole;
 import com.soragae.jipge.domain.member.entity.MemberStatus;
 
 /**
@@ -51,7 +52,7 @@ class MemberOidcUserServiceTest {
 		// given
 		OidcUserRequest request = googleRequest(Map.of("name", "홍길동", "email", "hong@example.com",
 				"email_verified", true, "picture", "https://lh3.googleusercontent.com/a/photo"));
-		LoginMember loginMember = new LoginMember(1L, MemberStatus.PENDING, true);
+		LoginMember loginMember = new LoginMember(1L, MemberRole.USER, MemberStatus.PENDING, true);
 		given(socialLoginService.loginOrRegister(any())).willReturn(loginMember);
 
 		// when
@@ -73,7 +74,7 @@ class MemberOidcUserServiceTest {
 		// given
 		OidcUserRequest request = googleRequest(Map.of("email", "hong@example.com", "email_verified", false));
 		given(socialLoginService.loginOrRegister(any()))
-			.willReturn(new LoginMember(1L, MemberStatus.ACTIVE, false));
+			.willReturn(new LoginMember(1L, MemberRole.USER, MemberStatus.ACTIVE, false));
 
 		// when
 		memberOidcUserService.loadUser(request);

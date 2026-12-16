@@ -21,7 +21,8 @@ import com.soragae.jipge.global.logging.RequestIds;
  * {@link CorsConfig}가 허용한 출처의 브라우저 요청만 통과시키는지 검증한다.
  * {@code @WebMvcTest}는 일반 {@code @Configuration}을 불러오지 않으므로 {@link CorsConfig}를 직접 등록한다.
  */
-@WebMvcTest(properties = "jipge.cors.allowed-origins=" + CorsConfigTest.ALLOWED_ORIGIN + ",http://second.test")
+@WebMvcTest(controllers = CorsConfigTest.TestController.class,
+		properties = "jipge.cors.allowed-origins=" + CorsConfigTest.ALLOWED_ORIGIN + ",http://second.test")
 @Import({ CorsConfig.class, SecurityConfig.class, CorsConfigTest.TestController.class })
 class CorsConfigTest {
 

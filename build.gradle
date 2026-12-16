@@ -46,6 +46,8 @@ dependencies {
 tasks.named('test') {
 	useJUnitPlatform()
 	systemProperty 'user.timezone', 'Asia/Seoul'
+	// 테스트는 JWT 서명 키(JWT_PRIVATE_KEY) 없이 실행 중에만 쓰는 임시 키로 동작한다.
+	systemProperty 'jipge.auth.jwt.ephemeral-key-allowed', 'true'
 }
 
 // 로컬 실행은 SQL 로그가 켜진 local 프로필을 기본으로 쓴다. SPRING_PROFILES_ACTIVE를 지정하면 그 값이 우선한다.
