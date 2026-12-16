@@ -3,10 +3,8 @@ package com.soragae.jipge.global.response;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
-import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 
 import com.soragae.jipge.global.exception.ErrorCode;
@@ -24,8 +22,8 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <pre>{@code
  * http.exceptionHandling(handler -> handler
- *     .authenticationEntryPoint((request, response, e) -> writer.write(request, response, CommonErrorCode.UNAUTHORIZED))
- *     .accessDeniedHandler((request, response, e) -> writer.write(request, response, CommonErrorCode.FORBIDDEN)));
+ *     .authenticationEntryPoint((request, response, e) -> writer.write(request, response, CommonErrorCode.LOGIN_REQUIRED))
+ *     .accessDeniedHandler((request, response, e) -> writer.write(request, response, CommonErrorCode.FORBIDDEN_RESOURCE)));
  * }</pre>
  *
  * <p>컨트롤러 응답과 같은 JSON 설정이 적용되도록 Spring Boot가 만든 {@link JsonMapper}를 사용한다.
@@ -41,26 +39,21 @@ public class ErrorResponseWriter {
 		this.jsonMapper = jsonMapper;
 	}
 
-	public void write(HttpServletRequest request, HttpServletResponse response, ErrorCode errorCode)
-			throws IOException {
-		write(request, response, errorCode, null);
-	}
-
 	/**
 	 * 오류 응답을 쓴다. 전송이 이미 시작된 응답은 상태를 바꿀 수 없으므로 로그만 남기고,
 	 * 아직 전송 전이면 버퍼에 먼저 쓰인 내용을 지우고 오류 응답만 보낸다.
 	 */
-	public void write(HttpServletRequest request, HttpServletResponse response, ErrorCode errorCode,
-			@Nullable Object detail) throws IOException {
+	public void write(HttpServletRequest request, HttpServletResponse response, ErrorCode errorCode)
+			throws IOException {
 		if (response.isCommitted()) {
 			log.warn("Response already committed. Cannot write error response: {}", errorCode.code());
 			return;
 		}
-		ErrorResponse body = ErrorResponse.of(errorCode, errorCode.message(), detail, RequestIds.current(request));
+		ErrorResponse body = ErrorResponse.of(errorCode, RequestIds.current(request));
 
 		response.resetBuffer();
 		response.setStatus(errorCode.status().value());
-		response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+		response.setContentType(ErrorResponse.MEDIA_TYPE.toString());
 		response.setCharacterEncoding(StandardCharsets.UTF_8.name());
 
 		ServletOutputStream outputStream;

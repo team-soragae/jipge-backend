@@ -248,14 +248,14 @@ feat(global)!: 공통 오류 응답 형식 변경
 | 항목 | 규칙 |
 |---|---|
 | HTTP API | 리소스 중심 URL, 알맞은 HTTP method와 status |
-| JSON 필드 | Java 코드 안에서는 camelCase. 새 AI 연동 계약은 snake_case이므로 경계의 DTO에서 명시적으로 매핑 |
+| JSON 필드 | camelCase (jipge-docs API 명세서 v2.0). 다른 표기를 쓰는 외부 API와는 경계의 DTO에서 명시적으로 매핑 |
 | Enum | UPPER_SNAKE_CASE (예: `NEED_MORE_INFO`) |
-| ID | 문자열로 전달하고 서버에서 생성·검증. 요청은 `X-Request-ID` 헤더의 `request_id`로 추적 |
+| ID | 문자열로 전달하고 서버에서 생성·검증. 요청은 `X-Request-ID` 헤더(오류 응답의 `requestId`)로 추적 |
 | 날짜 | `YYYY-MM-DD` (`LocalDate`) |
 | 시간 | ISO 8601, offset 포함. 저장은 UTC, 화면 표시는 KST. DB는 `timestamptz`, Java는 `OffsetDateTime`이나 `Instant`를 쓰고, offset이 없는 `LocalDateTime`은 API·DB의 시간 값에 쓰지 않음 |
 | 금액 | 정수 원 단위 (`Long`, DB `bigint`). 단위가 다른 기존 계약(추천 모듈의 만원 단위 등)과는 경계에서 변환 |
 | 누락값 | null, 빈 배열, 필드 생략의 의미를 구분. 0과 false는 누락으로 보지 않음 |
-| 오류 응답 | 공통 오류 코드, 사용자용 메시지, `request_id` 포함. AI 서버와 같은 형식을 쓰며, 실제 형식은 백엔드·AI 담당이 합의해 jipge-docs에 기록 |
+| 오류 응답 | Problem Details(`application/problem+json`): `type`, `title`, `status`, `code`, `detail`(사용자용 문구, 정책정의서 13절), `retryable`, `requestId`. 검증 실패는 `errors`에 필드 목록. AI 서버와 같은 형식이며 명세는 jipge-docs API 명세서 |
 
 - 기존 도메인 입출력 명세를 임의로 바꾸지 않습니다. 요청·응답 스키마는 `jipge-docs/interfaces/`에 기록하고 코드와 함께 변경합니다.
 
@@ -271,7 +271,7 @@ AI 서버(jipge-ai)는 프론트엔드가 직접 호출하기도 하고, 백엔�
 **백엔드를 거쳐 호출할 때** (프론트엔드 → 백엔드 → AI 서버)
 
 - AI 서버에 보내는 `user_id`는 검증된 인증 컨텍스트에서 가져옵니다.
-- 같은 `request_id`를 `X-Request-ID` 헤더로 AI 서버에 넘깁니다. AI 서버는 영문·숫자와 `.`, `_`, `-`로 된 64자 이내 값만 이어받으므로 UUID 같은 형식을 씁니다.
+- 같은 요청 ID를 `X-Request-ID` 헤더로 AI 서버에 넘깁니다. AI 서버는 영문·숫자와 `.`, `_`, `-`로 된 64자 이내 값만 이어받으므로 UUID 같은 형식을 씁니다.
 - AI 서버 주소 같은 연결 정보는 코드에 적지 않고 환경 변수로 받습니다.
 - 타임아웃, 최대 호출 횟수, 재시도 상한은 설정으로 관리합니다. 자동 재시도는 읽기 요청에만 제한적으로 적용하고, 변경 요청에는 중복 방지 계약을 적용합니다.
 - AI 서버 연결 실패나 타임아웃도 공통 오류 형식으로 응답합니다.

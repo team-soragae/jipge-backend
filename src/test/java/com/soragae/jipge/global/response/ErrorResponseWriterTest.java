@@ -2,8 +2,6 @@ package com.soragae.jipge.global.response;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.util.Map;
-
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -35,39 +33,32 @@ class ErrorResponseWriterTest {
 		request.setAttribute(RequestIds.ATTRIBUTE, REQUEST_ID);
 
 		// when
-		writer.write(request, response, CommonErrorCode.UNAUTHORIZED);
+		writer.write(request, response, CommonErrorCode.LOGIN_REQUIRED);
 
 		// then
 		assertThat(response.getStatus()).isEqualTo(401);
-		assertThat(response.getContentType()).startsWith("application/json");
+		assertThat(response.getContentType()).startsWith("application/problem+json");
 		assertThat(response.getCharacterEncoding()).isEqualTo("UTF-8");
 
 		JsonNode body = jsonMapper.readTree(response.getContentAsString());
-		assertThat(body.get("code").asString()).isEqualTo("UNAUTHORIZED");
-		assertThat(body.get("message").asString()).isEqualTo("인증이 필요합니다.");
-		assertThat(body.has("detail")).as("detail은 값이 없어도 null로 존재한다").isTrue();
-		assertThat(body.get("detail").isNull()).isTrue();
-		assertThat(body.get("request_id").asString()).isEqualTo(REQUEST_ID);
-	}
-
-	@Test
-	void 추가_정보를_detail에_담는다() throws Exception {
-		// when
-		writer.write(request, response, CommonErrorCode.FORBIDDEN, Map.of("required_role", "ADMIN"));
-
-		// then
-		JsonNode body = jsonMapper.readTree(response.getContentAsString());
-		assertThat(body.get("detail").get("required_role").asString()).isEqualTo("ADMIN");
+		assertThat(body.get("type").asString()).isEqualTo("about:blank");
+		assertThat(body.get("title").asString()).isEqualTo("Unauthorized");
+		assertThat(body.get("status").asInt()).isEqualTo(401);
+		assertThat(body.get("code").asString()).isEqualTo("LOGIN_REQUIRED");
+		assertThat(body.get("detail").asString()).isEqualTo("로그인 후 이용할 수 있습니다.");
+		assertThat(body.get("retryable").asBoolean()).isFalse();
+		assertThat(body.get("requestId").asString()).isEqualTo(REQUEST_ID);
+		assertThat(body.has("errors")).as("검증 실패가 아니면 errors는 생략된다").isFalse();
 	}
 
 	@Test
 	void 요청_ID를_찾을_수_없으면_하이픈으로_쓴다() throws Exception {
 		// when: 요청 속성과 MDC 모두에 요청 ID가 없는 상태
-		writer.write(request, response, CommonErrorCode.UNAUTHORIZED);
+		writer.write(request, response, CommonErrorCode.LOGIN_REQUIRED);
 
 		// then
 		JsonNode body = jsonMapper.readTree(response.getContentAsString());
-		assertThat(body.get("request_id").asString()).isEqualTo("-");
+		assertThat(body.get("requestId").asString()).isEqualTo("-");
 	}
 
 	@Test
@@ -76,7 +67,7 @@ class ErrorResponseWriterTest {
 		response.getOutputStream().write("partial-content".getBytes());
 
 		// when
-		writer.write(request, response, CommonErrorCode.FORBIDDEN);
+		writer.write(request, response, CommonErrorCode.FORBIDDEN_RESOURCE);
 
 		// then
 		assertThat(response.getContentAsString()).doesNotContain("partial-content").startsWith("{");
@@ -88,14 +79,14 @@ class ErrorResponseWriterTest {
 		response.getWriter().write("partial-content");
 
 		// when
-		writer.write(request, response, CommonErrorCode.FORBIDDEN);
+		writer.write(request, response, CommonErrorCode.FORBIDDEN_RESOURCE);
 
 		// then: 한글이 \\uXXXX로 이스케이프되어 인코딩과 관계없이 원래 메시지로 읽힌다
 		String content = response.getContentAsString();
 		assertThat(content).doesNotContain("partial-content").contains("\\u");
 		JsonNode body = jsonMapper.readTree(content);
-		assertThat(body.get("code").asString()).isEqualTo("FORBIDDEN");
-		assertThat(body.get("message").asString()).isEqualTo("접근 권한이 없습니다.");
+		assertThat(body.get("code").asString()).isEqualTo("FORBIDDEN_RESOURCE");
+		assertThat(body.get("detail").asString()).isEqualTo("접근 권한이 없습니다.");
 	}
 
 	@Test
@@ -105,7 +96,7 @@ class ErrorResponseWriterTest {
 		response.setCommitted(true);
 
 		// when
-		writer.write(request, response, CommonErrorCode.UNAUTHORIZED);
+		writer.write(request, response, CommonErrorCode.LOGIN_REQUIRED);
 
 		// then: 상태와 본문이 바뀌지 않는다
 		assertThat(response.getStatus()).isEqualTo(200);
