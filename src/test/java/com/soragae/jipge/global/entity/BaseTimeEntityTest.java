@@ -14,9 +14,9 @@ import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.boot.persistence.autoconfigure.EntityScan;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
-import com.soragae.jipge.JipgeApplication;
 import com.soragae.jipge.global.config.JpaAuditingConfig;
 import com.soragae.jipgetest.entity.AuditTestEntity;
 
@@ -86,11 +86,20 @@ class BaseTimeEntityTest {
 	}
 
 	/**
-	 * 애플리케이션 엔티티와 함께 테스트 전용 엔티티({@link AuditTestEntity})를 등록한다.
-	 * {@code @EntityScan}은 기본 검색 범위를 대체하므로 애플리케이션 패키지도 함께 지정한다.
+	 * 테스트 전용 엔티티({@link AuditTestEntity})만 등록한다.
+	 *
+	 * <ul>
+	 *   <li>{@code @EntityScan}은 기본 검색 범위를 대체한다. 애플리케이션 패키지를 함께 지정하면 이 테스트의
+	 *       {@code create-drop}이 Flyway가 만든 회원 테이블까지 지우고 다시 만든 뒤 테스트가 끝날 때 삭제한다. 그러면
+	 *       Flyway 이력과 실제 테이블이 어긋나 이후 서버가 시작되지 않으므로, 애플리케이션 엔티티는 넣지 않는다.</li>
+	 *   <li>{@code @DataJpaTest}는 애플리케이션의 Repository도 등록하는데, 엔티티를 등록하지 않았으므로 그대로 두면
+	 *       컨텍스트를 만들 수 없다. {@code @EnableJpaRepositories}를 직접 선언하면 Repository 자동 등록이 꺼지므로,
+	 *       Repository가 없는 테스트 엔티티 패키지만 지정한다.</li>
+	 * </ul>
 	 */
 	@TestConfiguration(proxyBeanMethods = false)
-	@EntityScan(basePackageClasses = { JipgeApplication.class, AuditTestEntity.class })
+	@EntityScan(basePackageClasses = AuditTestEntity.class)
+	@EnableJpaRepositories(basePackageClasses = AuditTestEntity.class)
 	static class TestEntityScanConfig {
 
 	}
