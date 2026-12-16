@@ -12,11 +12,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import com.soragae.jipge.global.config.SecurityConfig;
 import com.soragae.jipge.global.logging.RequestIds;
 import com.soragae.jipge.global.response.ErrorResponse;
 
@@ -29,6 +31,7 @@ import jakarta.servlet.RequestDispatcher;
  * 비어 있는 MDC)를 직접 만든다.
  */
 @WebMvcTest
+@Import(SecurityConfig.class)
 @ExtendWith(OutputCaptureExtension.class)
 class GlobalErrorControllerTest {
 
