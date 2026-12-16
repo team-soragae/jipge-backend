@@ -2,6 +2,7 @@ package com.soragae.jipge.global.exception;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -11,11 +12,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import com.soragae.jipge.global.logging.RequestIds;
+import com.soragae.jipge.global.response.ErrorResponse;
 
 import jakarta.servlet.RequestDispatcher;
 
@@ -37,15 +40,16 @@ class GlobalErrorControllerTest {
 	private MockMvc mockMvc;
 
 	@Test
-	void 필터에서_보낸_401_오류를_UNAUTHORIZED로_응답한다() throws Exception {
+	void 필터에서_보낸_401_오류를_LOGIN_REQUIRED로_응답한다() throws Exception {
 		// when: 필터가 response.sendError(401)을 호출해 /error로 넘어온 상황
 		mockMvc.perform(errorDispatch(401))
 			// then: Spring Boot 기본 형식(timestamp, path 등)이 아니라 공통 오류 형식이다
 			.andExpect(status().isUnauthorized())
-			.andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
-			.andExpect(jsonPath("$.message").value("인증이 필요합니다."))
-			.andExpect(jsonPath("$.detail").isEmpty())
-			.andExpect(jsonPath("$.request_id").value(REQUEST_ID))
+			.andExpect(content().contentType(ErrorResponse.MEDIA_TYPE))
+			.andExpect(jsonPath("$.status").value(401))
+			.andExpect(jsonPath("$.code").value("LOGIN_REQUIRED"))
+			.andExpect(jsonPath("$.detail").value("로그인 후 이용할 수 있습니다."))
+			.andExpect(jsonPath("$.requestId").value(REQUEST_ID))
 			.andExpect(jsonPath("$.timestamp").doesNotExist())
 			.andExpect(jsonPath("$.path").doesNotExist());
 	}
@@ -60,7 +64,7 @@ class GlobalErrorControllerTest {
 			.perform(errorDispatch(500).requestAttr(RequestDispatcher.ERROR_EXCEPTION, new IllegalStateException(secret)))
 			.andExpect(status().isInternalServerError())
 			.andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
-			.andExpect(jsonPath("$.request_id").value(REQUEST_ID))
+			.andExpect(jsonPath("$.requestId").value(REQUEST_ID))
 			.andReturn();
 
 		// then: 응답에는 원인이 담기지 않는다
@@ -78,7 +82,8 @@ class GlobalErrorControllerTest {
 		mockMvc.perform(errorDispatch(413))
 			// then
 			.andExpect(status().isContentTooLarge())
-			.andExpect(jsonPath("$.code").value(CommonErrorCode.HTTP_ERROR_CODE));
+			.andExpect(jsonPath("$.code").value(CommonErrorCode.HTTP_ERROR_CODE))
+			.andExpect(jsonPath("$.title").value("Content Too Large"));
 	}
 
 	@Test
@@ -88,7 +93,17 @@ class GlobalErrorControllerTest {
 			// then
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.code").value("NOT_FOUND"))
-			.andExpect(jsonPath("$.request_id").value(REQUEST_ID));
+			.andExpect(jsonPath("$.requestId").value(REQUEST_ID));
+	}
+
+	@Test
+	void Accept가_JSON이_아니어도_오류_본문으로_응답한다() throws Exception {
+		// when
+		mockMvc.perform(errorDispatch(401).accept(MediaType.TEXT_HTML))
+			// then: 본문 없는 406으로 바뀌지 않는다
+			.andExpect(status().isUnauthorized())
+			.andExpect(content().contentType(ErrorResponse.MEDIA_TYPE))
+			.andExpect(jsonPath("$.code").value("LOGIN_REQUIRED"));
 	}
 
 	/** 서블릿 컨테이너가 오류를 {@code /error}로 넘겨줄 때의 요청을 만든다. */

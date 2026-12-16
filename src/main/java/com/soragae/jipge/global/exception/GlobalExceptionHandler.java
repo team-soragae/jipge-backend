@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSourceResolvable;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
@@ -36,7 +37,9 @@ import jakarta.validation.Path;
  * <ul>
  *   <li>{@link ResponseEntityExceptionHandler}를 상속해 Spring MVC 표준 예외(잘못된 JSON, 없는 경로, 405 등)의
  *       상태와 헤더({@code Allow} 등)는 그대로 쓰고 본문만 바꾼다. 표준 예외를 하나씩 처리하면 빠뜨리기 쉽다.</li>
- *   <li>검증 실패는 jipge-ai(FastAPI)와 같은 422로 응답한다. 요청 형식 자체가 잘못된 경우는 400을 유지한다.</li>
+ *   <li>입력 형식 오류(Spring MVC의 400)와 검증 실패는 명세에 따라 422 {@code VALIDATION_FAILED}로 응답한다.</li>
+ *   <li>Content-Type을 직접 지정한다. 지정하지 않으면 {@code Accept}가 JSON이 아닌 요청에서 응답을 쓰지 못해
+ *       본문 없는 406으로 바뀐다.</li>
  *   <li>예외 메시지와 스택 트레이스는 클래스 이름·SQL·입력값이 섞일 수 있어 응답에 넣지 않고 로그에만 남긴다.</li>
  *   <li>로그: 5xx는 ERROR(스택 포함), {@link BusinessException}의 4xx는 WARN, 그 밖의 4xx는 요청 로그로 충분해 남기지 않는다.</li>
  * </ul>
@@ -58,9 +61,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		} else {
 			log.warn("{}: {}", errorCode.code(), exception.getMessage());
 		}
-		ErrorResponse body = ErrorResponse.of(errorCode, exception.getMessage(), exception.getDetail(),
-				RequestIds.current(request));
-		return ResponseEntity.status(errorCode.status()).body(body);
+		return toResponse(ErrorResponse.of(errorCode, exception.getMessage(), RequestIds.current(request)));
 	}
 
 	/**
@@ -74,18 +75,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 			.stream()
 			.map(violation -> new FieldErrorDetail(lastNodeName(violation), violation.getMessage()))
 			.toList();
-		return ResponseEntity.status(CommonErrorCode.VALIDATION_ERROR.status())
-			.body(validationError(details, RequestIds.current(request)));
+		return toResponse(ErrorResponse.validationFailed(details, RequestIds.current(request)));
 	}
 
 	@ExceptionHandler(Exception.class)
 	public ResponseEntity<ErrorResponse> handleUnexpectedException(Exception exception, HttpServletRequest request) {
 		log.error("Unhandled exception", exception);
-		CommonErrorCode errorCode = CommonErrorCode.INTERNAL_ERROR;
-		return ResponseEntity.status(errorCode.status()).body(ErrorResponse.of(errorCode, RequestIds.current(request)));
+		return toResponse(ErrorResponse.of(CommonErrorCode.INTERNAL_ERROR, RequestIds.current(request)));
 	}
 
-	/** {@code @Valid @RequestBody} 검증 실패. Spring 기본값(400) 대신 422로 응답한다. */
+	/** {@code @Valid @RequestBody} 검증 실패. */
 	@Override
 	protected @Nullable ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException exception,
 			HttpHeaders headers, HttpStatusCode status, WebRequest request) {
@@ -97,8 +96,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		exception.getBindingResult()
 			.getGlobalErrors()
 			.forEach(error -> details.add(new FieldErrorDetail(null, error.getDefaultMessage())));
-		return handleExceptionInternal(exception, validationError(details, requestId(request)), headers,
-				CommonErrorCode.VALIDATION_ERROR.status(), request);
+		return handleExceptionInternal(exception, ErrorResponse.validationFailed(details, requestId(request)), headers,
+				CommonErrorCode.VALIDATION_FAILED.status(), request);
 	}
 
 	/** 컨트롤러 파라미터 검증 실패({@code @RequestParam @Min(1) int page} 등). */
@@ -115,8 +114,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 				details.add(new FieldErrorDetail(field, error.getDefaultMessage()));
 			}
 		});
-		return handleExceptionInternal(exception, validationError(details, requestId(request)), headers,
-				CommonErrorCode.VALIDATION_ERROR.status(), request);
+		return handleExceptionInternal(exception, ErrorResponse.validationFailed(details, requestId(request)), headers,
+				CommonErrorCode.VALIDATION_FAILED.status(), request);
 	}
 
 	/**
@@ -137,13 +136,25 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		if (statusCode.is5xxServerError()) {
 			log.error("Request failed with {}", statusCode.value(), exception);
 		}
-		Object errorBody = body instanceof ErrorResponse ? body : ErrorResponse.fromStatus(statusCode, requestId(request));
-		return new ResponseEntity<>(errorBody, headers, statusCode);
+		ErrorResponse errorBody = body instanceof ErrorResponse errorResponse ? errorResponse
+				: frameworkError(statusCode, requestId(request));
+
+		HttpHeaders responseHeaders = new HttpHeaders();
+		responseHeaders.putAll(headers);
+		responseHeaders.setContentType(ErrorResponse.MEDIA_TYPE);
+		return new ResponseEntity<>(errorBody, responseHeaders, errorBody.status());
 	}
 
-	private static ErrorResponse validationError(List<FieldErrorDetail> details, String requestId) {
-		CommonErrorCode errorCode = CommonErrorCode.VALIDATION_ERROR;
-		return ErrorResponse.of(errorCode, errorCode.message(), details, requestId);
+	/** Spring MVC의 400은 모두 입력 형식 오류(잘못된 JSON, 필수 파라미터 누락, 타입 불일치)이므로 명세의 422로 바꾼다. */
+	private static ErrorResponse frameworkError(HttpStatusCode statusCode, String requestId) {
+		if (statusCode.value() == HttpStatus.BAD_REQUEST.value()) {
+			return ErrorResponse.of(CommonErrorCode.VALIDATION_FAILED, requestId);
+		}
+		return ErrorResponse.fromStatus(statusCode, requestId);
+	}
+
+	private static ResponseEntity<ErrorResponse> toResponse(ErrorResponse body) {
+		return ResponseEntity.status(body.status()).contentType(ErrorResponse.MEDIA_TYPE).body(body);
 	}
 
 	private static String requestId(WebRequest request) {

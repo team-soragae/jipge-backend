@@ -44,7 +44,10 @@ public class GlobalErrorController implements ErrorController {
 		if (status.is5xxServerError()) {
 			logServerError(request, status, requestId);
 		}
-		return ResponseEntity.status(status).body(ErrorResponse.fromStatus(status, requestId));
+		// Content-Type을 직접 지정해 Accept가 JSON이 아닌 요청에도 본문을 쓴다.
+		return ResponseEntity.status(status)
+			.contentType(ErrorResponse.MEDIA_TYPE)
+			.body(ErrorResponse.fromStatus(status, requestId));
 	}
 
 	/** 로그에 요청 ID가 찍히도록 잠시 MDC에 등록했다가 지운다. */

@@ -1,5 +1,6 @@
 package com.soragae.jipge.global.logging;
 
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 import org.jspecify.annotations.Nullable;
@@ -30,6 +31,11 @@ public final class RequestIds {
 	public static final String UNKNOWN = "-";
 
 	private RequestIds() {
+	}
+
+	/** 새 요청 ID. jipge-ai와 같은 모양(하이픈 없는 UUID, 소문자 16진수 32자)이다. */
+	public static String newId() {
+		return UUID.randomUUID().toString().replace("-", "");
 	}
 
 	/**

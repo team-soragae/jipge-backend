@@ -11,12 +11,13 @@ spring:
     hibernate:
       ddl-auto: validate
     open-in-view: false
-  jackson:
-    time-zone: Asia/Seoul
 jipge:
   cors:
     # 요청을 허용할 프론트엔드 출처. 여러 개는 쉼표로 구분한다. 기본값은 로컬 Vite 개발 서버다.
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+springdoc:
+  # API가 참조하지 않는 스키마(오류 응답 형식)도 문서에 남긴다. (OpenApiConfig 참고)
+  remove-broken-reference-definitions: false
 logging:
   pattern:
     # 모든 로그에 요청 추적 ID를 붙인다. 값은 RequestIdFilter가 MDC(requestId)에 등록하며,

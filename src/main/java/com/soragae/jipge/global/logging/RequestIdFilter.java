@@ -1,7 +1,6 @@
 package com.soragae.jipge.global.logging;
 
 import java.io.IOException;
-import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,14 +56,14 @@ public class RequestIdFilter extends OncePerRequestFilter {
 	}
 
 	/**
-	 * 헤더 값이 허용 형식이면 이어받고, 아니면 새 ID(하이픈 없는 UUID, jipge-ai와 같은 모양)를 만든다.
+	 * 헤더 값이 허용 형식이면 이어받고, 아니면 새 ID를 만든다.
 	 * 잘못된 값을 거부하지 않고 대체하는 이유는 추적 ID 때문에 정상 요청이 실패하면 안 되기 때문이다.
 	 */
 	static String resolveRequestId(String candidate) {
 		if (candidate != null && RequestIds.ALLOWED_PATTERN.matcher(candidate).matches()) {
 			return candidate;
 		}
-		return UUID.randomUUID().toString().replace("-", "");
+		return RequestIds.newId();
 	}
 
 }

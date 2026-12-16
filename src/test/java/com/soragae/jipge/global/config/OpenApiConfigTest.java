@@ -32,18 +32,21 @@ class OpenApiConfigTest {
 	}
 
 	@Test
-	void 공통_오류_응답_스키마를_snake_case_필드로_등록한다() {
+	void 공통_오류_응답_스키마를_Problem_Details_필드로_등록한다() {
 		// when
-		Schema<?> errorSchema = config.jipgeOpenApi().getComponents().getSchemas().get("ErrorResponse");
+		var schemas = config.jipgeOpenApi().getComponents().getSchemas();
+		Schema<?> errorSchema = schemas.get("ErrorResponse");
 
 		// then: 문서의 필드 이름이 실제 응답(JSON)과 같아야 프론트엔드가 문서를 믿고 개발할 수 있다
 		assertThat(errorSchema).isNotNull();
-		assertThat(errorSchema.getProperties()).containsKeys("code", "message", "detail", "request_id")
-			.doesNotContainKey("requestId");
+		assertThat(errorSchema.getProperties())
+			.containsKeys("type", "title", "status", "code", "detail", "retryable", "requestId", "errors")
+			.doesNotContainKey("request_id");
+		assertThat(schemas).as("검증 실패 항목 스키마도 함께 등록된다").containsKey("FieldErrorDetail");
 	}
 
 	@Test
-	void 모든_API_응답에_X_Request_ID_헤더를_추가한다() {
+	void 모든_API에_기본_오류_응답과_X_Request_ID_헤더를_추가한다() {
 		// given: GET(200, 404)과 POST(201) 응답이 있는 문서
 		OpenAPI openApi = new OpenAPI().paths(new Paths()
 			.addPathItem("/members", new PathItem()
@@ -51,15 +54,17 @@ class OpenApiConfigTest {
 				.post(operation("201"))));
 
 		// when
-		config.requestIdHeaderCustomizer().customise(openApi);
+		config.commonResponseCustomizer().customise(openApi);
 
 		// then
-		openApi.getPaths()
-			.values()
-			.forEach(pathItem -> pathItem.readOperations()
-				.forEach(operation -> operation.getResponses()
-					.values()
-					.forEach(response -> assertThat(response.getHeaders()).containsKey(RequestIds.HEADER))));
+		openApi.getPaths().values().forEach(pathItem -> pathItem.readOperations().forEach(operation -> {
+			ApiResponse defaultResponse = operation.getResponses().get("default");
+			assertThat(defaultResponse.getContent().get("application/problem+json").getSchema().get$ref())
+				.isEqualTo("#/components/schemas/ErrorResponse");
+			operation.getResponses()
+				.values()
+				.forEach(response -> assertThat(response.getHeaders()).containsKey(RequestIds.HEADER));
+		}));
 	}
 
 	@Test
@@ -69,8 +74,8 @@ class OpenApiConfigTest {
 		OpenAPI noResponses = new OpenAPI().paths(new Paths().addPathItem("/health", new PathItem().get(new Operation())));
 
 		// when & then: 예외가 발생하지 않는다
-		config.requestIdHeaderCustomizer().customise(emptyDocument);
-		config.requestIdHeaderCustomizer().customise(noResponses);
+		config.commonResponseCustomizer().customise(emptyDocument);
+		config.commonResponseCustomizer().customise(noResponses);
 	}
 
 	private static Operation operation(String... statusCodes) {
