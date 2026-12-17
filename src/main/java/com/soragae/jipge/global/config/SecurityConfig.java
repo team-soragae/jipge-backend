@@ -4,6 +4,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
 
@@ -16,6 +17,8 @@ import org.springframework.security.web.context.RequestAttributeSecurityContextR
  *       모든 요청을 허용하고, Security 기본 CSRF 검사(세션 토큰 방식)는 명세의 쿠키 이중 제출 방식과 달라 끈다.</li>
  *   <li>인증 결과({@code SecurityContext})를 HTTP 세션에 저장하지 않고 요청 안에서만 쓴다. 세션에 저장하면
  *       {@code JSESSIONID}만으로 로그인 상태가 유지되어 JWT 쿠키와 별개의 인증 수단이 생기기 때문이다.</li>
+ *   <li>HTTP 세션을 만들지 않는다(STATELESS). 소셜 로그인 과정의 상태도 암호화한 쿠키에 두므로 서버에 세션이 쌓이지
+ *       않는다.</li>
  *   <li>기본 로그인 화면, HTTP Basic, 로그아웃 엔드포인트, 요청 저장(로그인 후 원래 요청 재실행)은 쓰지 않는다.
  *       로그인 후 이동할 화면은 소셜 로그인 처리에서 {@code returnTo}로 정한다.</li>
  *   <li>CORS는 Security보다 앞선 필터({@link CorsConfig})가 처리한다. Spring Security 7은 CORS 설정 빈이 있으면
@@ -37,6 +40,7 @@ public class SecurityConfig {
 			.formLogin(AbstractHttpConfigurer::disable)
 			.logout(AbstractHttpConfigurer::disable)
 			.requestCache(AbstractHttpConfigurer::disable)
+			.sessionManagement((session) -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 			.securityContext((context) -> context
 				.securityContextRepository(new RequestAttributeSecurityContextRepository()))
 			.authorizeHttpRequests((authorize) -> authorize.anyRequest().permitAll());

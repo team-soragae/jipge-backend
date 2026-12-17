@@ -1,8 +1,6 @@
 package com.soragae.jipge.domain.auth.oauth2;
 
 import java.io.IOException;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,7 +28,8 @@ import jakarta.servlet.http.HttpServletResponse;
  *
  * <p>약관 동의 전 회원에게도 쿠키를 발급한다. 약관 동의 API의 권한이 "회원(PENDING 포함)"이기 때문이다. 쿠키 발급에
  * 실패하면(Valkey 장애 등) 로그인하지 못한 것이므로 로그인 화면에 {@link LoginFailure#OAUTH_FAILED}로 알린다. 원인과
- * 관계없이 사용자가 JSON 오류 화면을 보지 않도록 모든 실행 중 예외를 이렇게 처리한다.
+ * 관계없이 사용자가 JSON 오류 화면을 보지 않도록 모든 실행 중 예외를 이렇게 처리하고, 다시 로그인하면 원래 화면으로
+ * 돌아갈 수 있게 {@code returnTo}를 함께 넘긴다.
  */
 @Component
 public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
@@ -66,7 +65,7 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
 		catch (RuntimeException ex) {
 			log.error("Social login failed: could not start session, memberId={}", loginMember.memberId(), ex);
 			this.loginRedirector.redirect(request, response,
-					OAuth2LoginFailureHandler.LOGIN_PATH + "?error=" + LoginFailure.OAUTH_FAILED.name());
+					OAuth2LoginFailureHandler.loginPath(LoginFailure.OAUTH_FAILED, returnTo));
 			return;
 		}
 
@@ -77,11 +76,7 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
 
 	/** 약관 동의 화면 경로. 돌아갈 화면이 메인이 아니면 {@code returnTo} 쿼리로 넘긴다(이미 검증한 상대 경로). */
 	static String consentPath(String returnTo) {
-		if (ReturnPaths.DEFAULT_PATH.equals(returnTo)) {
-			return CONSENT_PATH;
-		}
-		return CONSENT_PATH + "?" + ReturnToAuthorizationRequestResolver.RETURN_TO_PARAMETER + "="
-				+ URLEncoder.encode(returnTo, StandardCharsets.UTF_8);
+		return ReturnPaths.withReturnTo(CONSENT_PATH, returnTo);
 	}
 
 }

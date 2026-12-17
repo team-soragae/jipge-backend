@@ -8,7 +8,6 @@ import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequest
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpSession;
 
 /**
  * 소셜 로그인 시작 요청({@code GET /api/v1/auth/oauth2/{제공자}?returnTo=/경로})을 제공자 인증 요청으로 바꾼다.
@@ -16,10 +15,8 @@ import jakarta.servlet.http.HttpSession;
  * <ul>
  *   <li>Spring Security 기본 구현에 PKCE를 더한다. 서버가 client secret을 가진 경우에도 인가 코드를 가로채 쓰는
  *       공격을 막기 위해 권장되는 방식이다.</li>
- *   <li>로그인 후 돌아갈 경로({@code returnTo})를 검증해 HTTP 세션에 보관한다. 같은 세션에 인증 요청(state, nonce,
- *       PKCE 값)도 보관되며, 콜백 처리가 끝나면 세션을 무효화한다({@link LoginRedirector}).</li>
- *   <li>로그인 세션은 {@value #LOGIN_SESSION_TIMEOUT_SECONDS}초 동안만 유지한다. 기본값(30분)이면 로그인 시작 URL만
- *       반복 호출해도 세션이 서버 메모리에 오래 쌓인다. 구글 로그인을 마치기에는 충분한 시간이다.</li>
+ *   <li>로그인 후 돌아갈 경로({@code returnTo})를 검증해 인증 요청의 속성에 넣는다. 인증 요청(state, nonce, PKCE 값)과
+ *       함께 암호화한 쿠키에 보관되며({@link LoginRequestCookieRepository}), 서버 세션은 쓰지 않는다.</li>
  *   <li>등록되지 않은 제공자 경로는 인증 요청으로 처리하지 않고 넘겨 404로 응답되게 한다. 기본 구현은 이때
  *       {@code InvalidClientRegistrationIdException}(공개되지 않은 {@link IllegalArgumentException} 하위 타입)을 던져
  *       500으로 응답된다.</li>
@@ -30,11 +27,8 @@ public class ReturnToAuthorizationRequestResolver implements OAuth2Authorization
 	/** 로그인 후 돌아갈 경로를 받는 요청 파라미터 이름(API 명세). */
 	public static final String RETURN_TO_PARAMETER = "returnTo";
 
-	/** 로그인 세션 유지 시간(초). 이 시간 안에 구글 로그인을 마치지 않으면 다시 시작해야 한다. */
-	static final int LOGIN_SESSION_TIMEOUT_SECONDS = 300;
-
-	static final String RETURN_TO_SESSION_ATTRIBUTE = ReturnToAuthorizationRequestResolver.class.getName()
-			+ ".RETURN_TO";
+	/** 돌아갈 경로를 담는 인증 요청 속성 이름이자, 콜백에서 옮겨 두는 요청 속성 이름. */
+	static final String RETURN_TO_ATTRIBUTE = ReturnToAuthorizationRequestResolver.class.getName() + ".RETURN_TO";
 
 	private final DefaultOAuth2AuthorizationRequestResolver delegate;
 
@@ -66,30 +60,28 @@ public class ReturnToAuthorizationRequestResolver implements OAuth2Authorization
 	}
 
 	/**
-	 * 로그인을 시작할 때 보관한 돌아갈 경로를 꺼낸다. 보관한 값이 없으면 메인 화면 경로를 돌려준다.
+	 * 로그인을 시작할 때 보관한 돌아갈 경로를 꺼낸다. 콜백에서 인증 요청을 꺼낼 때
+	 * {@link LoginRequestCookieRepository}가 요청 속성에 옮겨 둔 값이다. 값이 없으면(인증 요청을 찾지 못한 콜백 등)
+	 * 메인 화면 경로를 돌려준다.
 	 *
 	 * @param request 콜백 요청
 	 * @return 검증을 마친 상대 경로
 	 */
 	public static String consumeReturnTo(HttpServletRequest request) {
-		HttpSession session = request.getSession(false);
-		if (session == null) {
-			return ReturnPaths.DEFAULT_PATH;
-		}
-		Object returnTo = session.getAttribute(RETURN_TO_SESSION_ATTRIBUTE);
-		session.removeAttribute(RETURN_TO_SESSION_ATTRIBUTE);
+		Object returnTo = request.getAttribute(RETURN_TO_ATTRIBUTE);
+		request.removeAttribute(RETURN_TO_ATTRIBUTE);
 		return (returnTo instanceof String path) ? ReturnPaths.sanitize(path) : ReturnPaths.DEFAULT_PATH;
 	}
 
 	private static @Nullable OAuth2AuthorizationRequest rememberReturnTo(HttpServletRequest request,
 			@Nullable OAuth2AuthorizationRequest authorizationRequest) {
-		if (authorizationRequest != null) {
-			String returnTo = ReturnPaths.sanitize(request.getParameter(RETURN_TO_PARAMETER));
-			HttpSession session = request.getSession();
-			session.setMaxInactiveInterval(LOGIN_SESSION_TIMEOUT_SECONDS);
-			session.setAttribute(RETURN_TO_SESSION_ATTRIBUTE, returnTo);
+		if (authorizationRequest == null) {
+			return null;
 		}
-		return authorizationRequest;
+		String returnTo = ReturnPaths.sanitize(request.getParameter(RETURN_TO_PARAMETER));
+		return OAuth2AuthorizationRequest.from(authorizationRequest)
+			.attributes((attributes) -> attributes.put(RETURN_TO_ATTRIBUTE, returnTo))
+			.build();
 	}
 
 }

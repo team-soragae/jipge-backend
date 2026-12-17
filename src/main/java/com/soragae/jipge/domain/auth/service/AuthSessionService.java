@@ -107,16 +107,18 @@ public class AuthSessionService {
 	public void logout(HttpServletRequest request, HttpServletResponse response) {
 		this.authCookies.clear(response);
 		try {
-			this.authCookies.readSession(request)
-				.flatMap(this.sessionTokenService::readSessionId)
-				.ifPresent((sessionId) -> {
-					this.deviceSessionService.revokeSession(sessionId);
-					log.info("Logged out: sessionId={}", sessionId);
-				});
-			this.authCookies.readRefresh(request)
-				.flatMap(this.deviceSessionService::revoke)
-				.ifPresent((owner) -> log.info("Logged out: memberId={}, sessionId={}", owner.memberId(),
-						owner.sessionId()));
+			Optional<String> sessionId = this.authCookies.readSession(request)
+				.flatMap(this.sessionTokenService::readSessionId);
+			sessionId.ifPresent(this.deviceSessionService::revokeSession);
+			Optional<SessionOwner> owner = this.authCookies.readRefresh(request)
+				.flatMap(this.deviceSessionService::revoke);
+			// 두 쿠키는 보통 같은 세션을 가리킨다. 로그는 한 줄로 남기고, 회원 ID는 리프레시로 지웠을 때만 알 수 있다.
+			if (owner.isPresent()) {
+				log.info("Logged out: memberId={}, sessionId={}", owner.get().memberId(), owner.get().sessionId());
+			}
+			else {
+				sessionId.ifPresent((id) -> log.info("Logged out: sessionId={}", id));
+			}
 		}
 		catch (DataAccessException ex) {
 			log.warn("Logout could not revoke the device session; it will expire by its TTL", ex);

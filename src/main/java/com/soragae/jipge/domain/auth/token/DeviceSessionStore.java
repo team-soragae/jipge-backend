@@ -12,10 +12,13 @@ import java.util.Optional;
  *
  * <ul>
  *   <li>현재 토큰({@code current}): 지금 쓸 수 있는 토큰</li>
- *   <li>대체 토큰({@code alternate}): 유예 시간 안에 직전 토큰으로 재발급해 준 토큰. 현재 토큰과 똑같이 쓸 수 있다.</li>
+ *   <li>대체 토큰({@code alternates}): 유예 시간 안에 직전 토큰으로 재발급해 준 토큰(최근 몇 개). 현재 토큰과 똑같이 쓸
+ *       수 있다. 응답 유실이나 동시 재발급으로 어느 응답이 브라우저에 남든 다음 재발급을 할 수 있게 한다.</li>
  *   <li>직전 토큰({@code previous}): 바로 전에 회전된 토큰. 유예 시간 안이면 한 번 더 받아 주고, 지나서 들어오면
  *       탈취로 보고 세션을 지운다.</li>
  * </ul>
+ *
+ * <p>유예 시간과 최대 수명은 저장소의 시계로 판단한다. 서버가 여러 대여도 시계 차이로 판단이 어긋나지 않는다.
  *
  * <p>회원별 세션 목록도 둔다. 회원당 세션 수를 제한하고, 탈퇴처럼 회원의 모든 세션을 지워야 할 때 쓴다.
  *
@@ -24,17 +27,30 @@ import java.util.Optional;
  */
 public interface DeviceSessionStore extends ActiveSessions {
 
-	/** 새 기기 세션을 만든다. */
-	void create(String sessionId, long memberId, String tokenHash, Instant createdAt, Duration ttl);
+	/**
+	 * 새 기기 세션을 만든다. 로그인 시각은 저장소의 시계로 기록한다.
+	 *
+	 * @return 저장소가 기록한 로그인 시각
+	 */
+	Instant create(String sessionId, long memberId, String tokenHash, Duration ttl);
 
 	/**
-	 * 새 세션을 회원별 세션 목록에 넣고, 살아 있는 세션이 {@code maxSessions}개를 넘으면 가장 오래된 세션부터 지운다.
-	 * 이미 만료·삭제된 세션은 목록에서 함께 정리한다.
+	 * 세션 ID를 회원별 세션 목록에 넣거나 마지막 사용 시각을 갱신한다. 세션을 만들기 전에 호출해, 목록에 없는 세션이
+	 * 생기지 않게 한다(목록에 없으면 {@link #deleteAll}로 지울 수 없다). 세션 생성이 실패해 목록에만 남은 ID는
+	 * {@link #enforceLimit}이 정리한다.
 	 *
-	 * @param listTtl 회원별 세션 목록의 보관 기간. 세션 최대 수명을 준다(새로 로그인할 때마다 연장).
-	 * @return 상한을 넘어 지운 세션 ID(오래된 순)
+	 * @param lastUsedAt 마지막 사용 시각. 상한을 넘었을 때 오래 쓰지 않은 세션부터 지우는 기준이다.
+	 * @param listTtl 회원별 세션 목록의 보관 기간. 세션 최대 수명을 준다(호출할 때마다 연장).
 	 */
-	List<String> register(long memberId, String sessionId, Instant createdAt, int maxSessions, Duration listTtl);
+	void track(long memberId, String sessionId, Instant lastUsedAt, Duration listTtl);
+
+	/**
+	 * 회원의 살아 있는 세션이 {@code maxSessions}개를 넘으면 가장 오래 쓰지 않은 세션부터 지운다. 이미 만료·삭제된
+	 * 세션은 목록에서 함께 정리한다.
+	 *
+	 * @return 상한을 넘어 지운 세션 ID(오래 쓰지 않은 순)
+	 */
+	List<String> enforceLimit(long memberId, int maxSessions);
 
 	/**
 	 * 회원의 모든 기기 세션을 지운다(탈퇴, 전체 로그아웃).
@@ -55,13 +71,12 @@ public interface DeviceSessionStore extends ActiveSessions {
 	 *
 	 * @param presentedHash 클라이언트가 보낸 토큰의 해시
 	 * @param newHash 새로 발급할 토큰의 해시
-	 * @param now 현재 시각. 직전 토큰의 유예 시간을 판단한다.
 	 * @param reuseGrace 회전된 토큰을 한 번 더 받아 주는 시간
 	 * @param ttl 세션 유효 기간. 회전할 때마다 새로 시작하되 최대 수명을 넘지 않는다.
 	 * @param maxLifetime 세션 최대 수명. 로그인 시각부터 이 기간이 지났으면 세션을 지운다.
 	 */
-	Rotation rotate(String sessionId, String presentedHash, String newHash, Instant now, Duration reuseGrace,
-			Duration ttl, Duration maxLifetime);
+	Rotation rotate(String sessionId, String presentedHash, String newHash, Duration reuseGrace, Duration ttl,
+			Duration maxLifetime);
 
 	/**
 	 * 토큰이 이 세션의 것이면 세션을 지운다. 남의 세션 ID만 알아서는 지울 수 없다.
@@ -103,7 +118,7 @@ public interface DeviceSessionStore extends ActiveSessions {
 		/** 유예 시간이 지난 직전 토큰이 들어왔다. 탈취로 보고 세션을 지웠다. */
 		REUSED,
 
-		/** 세션 최대 수명이 지났다. 세션을 지웠다. */
+		/** 세션 최대 수명이 지났거나 세션 정보가 손상되었다. 세션을 지웠다. */
 		EXPIRED,
 
 		/** 세션이 없거나 이 세션의 토큰이 아니다. */

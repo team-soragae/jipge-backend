@@ -3,6 +3,7 @@ package com.soragae.jipge.domain.auth.token;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -15,17 +16,20 @@ import org.springframework.stereotype.Component;
  * Valkey에 저장하는 기기 세션.
  *
  * <pre>
- * {@value #KEY_PREFIX}{세션 ID} (해시, TTL = 리프레시 유효 기간 14일, 회전할 때마다 연장)
+ * {@value #KEY_PREFIX}{세션 ID} (해시, TTL = 리프레시 유효 기간 14일, 회전할 때마다 연장하되 최대 수명까지)
  *   member        회원 ID
  *   current       현재 리프레시 토큰 해시
- *   alternate     대체 리프레시 토큰 해시(없을 수 있음)
+ *   alternates    대체 리프레시 토큰 해시(쉼표로 구분, 최근 {@value #MAX_ALTERNATES}개, 없을 수 있음)
  *   previous      직전 리프레시 토큰 해시(없을 수 있음)
  *   previousUntil 직전 토큰 유예 종료 시각(epoch ms)
  *   createdAt     로그인 시각(epoch ms)
  *
- * {@value #MEMBER_KEY_PREFIX}{회원 ID} (정렬 집합, TTL = 세션 최대 수명, 로그인할 때마다 연장)
- *   세션 ID → 로그인 시각(epoch ms)
+ * {@value #MEMBER_KEY_PREFIX}{회원 ID} (정렬 집합, TTL = 세션 최대 수명, 로그인·재발급할 때마다 연장)
+ *   세션 ID → 마지막 사용 시각(epoch ms)
  * </pre>
+ *
+ * <p>스크립트는 현재 시각을 Valkey의 {@code TIME}으로 얻는다. 서버가 여러 대여도 유예 시간과 최대 수명을 같은 시계로
+ * 판단한다.
  *
  * <p>FastAPI는 세션 JWT의 {@code sid}로 {@code EXISTS} {@value #KEY_PREFIX}{sid}만 확인하면 된다. 스크립트는 모두 키
  * 하나만 다루므로 클러스터 모드에서도 슬롯이 갈리지 않는다. 회원별 목록은 세션 키와 슬롯이 다를 수 있어 명령을 나눠
@@ -40,74 +44,104 @@ public class ValkeyDeviceSessionStore implements DeviceSessionStore {
 	/** 회원별 세션 목록 키 접두어. */
 	static final String MEMBER_KEY_PREFIX = "auth:member-sessions:";
 
+	/** 유예 시간 안에 발급한 대체 토큰을 몇 개까지 기억할지. 동시 재발급 요청 수보다 넉넉하게 둔다. */
+	static final int MAX_ALTERNATES = 3;
+
 	private static final String MEMBER = "member";
 
 	private static final String CURRENT = "current";
 
-	private static final String ALTERNATE = "alternate";
+	private static final String ALTERNATES = "alternates";
 
 	private static final String PREVIOUS = "previous";
 
-	private static final RedisScript<Long> CREATE_SCRIPT = RedisScript.of("""
-			redis.call('HSET', KEYS[1], 'member', ARGV[1], 'current', ARGV[2], 'createdAt', ARGV[3])
-			redis.call('PEXPIRE', KEYS[1], ARGV[4])
-			return 1
+	/** Valkey 시계로 현재 시각(epoch ms)을 구하는 스크립트 조각. */
+	private static final String NOW = """
+			local time = redis.call('TIME')
+			local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+			""";
+
+	/** 토큰 해시가 쉼표로 구분한 목록에 있는지 확인하는 스크립트 조각. */
+	private static final String CONTAINS = """
+			local function contains(list, hash)
+			  return list and list ~= '' and string.find(',' .. list .. ',', ',' .. hash .. ',', 1, true) ~= nil
+			end
+			""";
+
+	/** ARGV: 회원 ID, 토큰 해시, 세션 TTL(ms). 로그인 시각(epoch ms)을 돌려준다. */
+	private static final RedisScript<Long> CREATE_SCRIPT = RedisScript.of(NOW + """
+			redis.call('HSET', KEYS[1], 'member', ARGV[1], 'current', ARGV[2], 'createdAt', string.format('%.0f', now))
+			redis.call('PEXPIRE', KEYS[1], ARGV[3])
+			return now
 			""", Long.class);
 
 	/**
-	 * ARGV: 보낸 토큰 해시, 새 토큰 해시, 현재 시각(ms), 유예 종료 시각(ms), 세션 TTL(ms), 최대 수명(ms).
+	 * ARGV: 보낸 토큰 해시, 새 토큰 해시, 유예 시간(ms), 세션 TTL(ms), 최대 수명(ms), 대체 토큰 최대 개수.
 	 *
 	 * <ul>
-	 *   <li>최대 수명이 지난 세션: 세션 삭제 → {@code EXPIRED:회원ID:0}</li>
+	 *   <li>이 세션의 토큰이 아님: nil</li>
+	 *   <li>최대 수명이 지났거나 로그인 시각이 없는(손상된) 세션: 세션 삭제 → {@code EXPIRED:회원ID:0}</li>
 	 *   <li>현재·대체 토큰: 직전 = 보낸 토큰, 현재 = 새 토큰, 대체 삭제 → {@code ROTATED:회원ID:남은 TTL(ms)}</li>
-	 *   <li>유예 시간 안의 직전 토큰: 대체 = 새 토큰. 현재 토큰도 그대로 둬, 어느 응답이 브라우저에 남든 쓸 수 있다 →
-	 *       {@code GRACE:회원ID:남은 TTL(ms)}</li>
+	 *   <li>유예 시간 안의 직전 토큰: 대체 목록에 새 토큰 추가(최근 N개). 현재 토큰도 그대로 둬, 어느 응답이 브라우저에
+	 *       남든 쓸 수 있다 → {@code GRACE:회원ID:남은 TTL(ms)}</li>
 	 *   <li>유예 시간이 지난 직전 토큰: 세션 삭제 → {@code REUSED:회원ID:0}</li>
-	 *   <li>그 밖: nil</li>
 	 * </ul>
 	 *
 	 * <p>남은 TTL은 세션 TTL과 최대 수명까지 남은 시간 중 짧은 쪽이다.
 	 */
-	private static final RedisScript<String> ROTATE_SCRIPT = RedisScript.of("""
-			local s = redis.call('HMGET', KEYS[1], 'member', 'current', 'alternate', 'previous', 'previousUntil',
+	private static final RedisScript<String> ROTATE_SCRIPT = RedisScript.of(NOW + CONTAINS + """
+			local s = redis.call('HMGET', KEYS[1], 'member', 'current', 'alternates', 'previous', 'previousUntil',
 			  'createdAt')
 			local member = s[1]
 			if not member then
 			  return false
 			end
 			local presented = ARGV[1]
-			if presented ~= s[2] and presented ~= s[3] and presented ~= s[4] then
+			local isActive = presented == s[2] or contains(s[3], presented)
+			if not isActive and presented ~= s[4] then
 			  return false
 			end
-			local now = tonumber(ARGV[3])
-			local remaining = tonumber(s[6]) + tonumber(ARGV[6]) - now
+			local createdAt = tonumber(s[6])
+			local remaining = createdAt and (createdAt + tonumber(ARGV[5]) - now) or 0
 			if remaining <= 0 then
 			  redis.call('DEL', KEYS[1])
 			  return 'EXPIRED:' .. member .. ':0'
 			end
-			local ttl = math.min(tonumber(ARGV[5]), remaining)
-			if presented == s[2] or presented == s[3] then
-			  redis.call('HSET', KEYS[1], 'current', ARGV[2], 'previous', presented, 'previousUntil', ARGV[4])
-			  redis.call('HDEL', KEYS[1], 'alternate')
-			  redis.call('PEXPIRE', KEYS[1], ttl)
-			  return 'ROTATED:' .. member .. ':' .. ttl
+			local ttl = math.min(tonumber(ARGV[4]), remaining)
+			if isActive then
+			  redis.call('HSET', KEYS[1], 'current', ARGV[2], 'previous', presented,
+			    'previousUntil', string.format('%.0f', now + tonumber(ARGV[3])))
+			  redis.call('HDEL', KEYS[1], 'alternates')
+			  redis.call('PEXPIRE', KEYS[1], string.format('%.0f', ttl))
+			  return 'ROTATED:' .. member .. ':' .. string.format('%.0f', ttl)
 			end
-			if s[5] and now <= tonumber(s[5]) then
-			  redis.call('HSET', KEYS[1], 'alternate', ARGV[2])
-			  redis.call('PEXPIRE', KEYS[1], ttl)
-			  return 'GRACE:' .. member .. ':' .. ttl
+			local previousUntil = tonumber(s[5])
+			if previousUntil and now <= previousUntil then
+			  local list = {}
+			  if s[3] then
+			    for hash in string.gmatch(s[3], '[^,]+') do
+			      table.insert(list, hash)
+			    end
+			  end
+			  table.insert(list, ARGV[2])
+			  while #list > tonumber(ARGV[6]) do
+			    table.remove(list, 1)
+			  end
+			  redis.call('HSET', KEYS[1], 'alternates', table.concat(list, ','))
+			  redis.call('PEXPIRE', KEYS[1], string.format('%.0f', ttl))
+			  return 'GRACE:' .. member .. ':' .. string.format('%.0f', ttl)
 			end
 			redis.call('DEL', KEYS[1])
 			return 'REUSED:' .. member .. ':0'
 			""", String.class);
 
 	/** ARGV: 보낸 토큰 해시. 현재·대체·직전 토큰 중 하나와 같으면 세션을 지우고 회원 ID를 돌려준다. */
-	private static final RedisScript<String> REVOKE_SCRIPT = RedisScript.of("""
-			local s = redis.call('HMGET', KEYS[1], 'member', 'current', 'alternate', 'previous')
+	private static final RedisScript<String> REVOKE_SCRIPT = RedisScript.of(CONTAINS + """
+			local s = redis.call('HMGET', KEYS[1], 'member', 'current', 'alternates', 'previous')
 			if not s[1] then
 			  return false
 			end
-			if ARGV[1] == s[2] or ARGV[1] == s[3] or ARGV[1] == s[4] then
+			if ARGV[1] == s[2] or contains(s[3], ARGV[1]) or ARGV[1] == s[4] then
 			  redis.call('DEL', KEYS[1])
 			  return s[1]
 			end
@@ -121,22 +155,27 @@ public class ValkeyDeviceSessionStore implements DeviceSessionStore {
 	}
 
 	@Override
-	public void create(String sessionId, long memberId, String tokenHash, Instant createdAt, Duration ttl) {
-		this.redisTemplate.execute(CREATE_SCRIPT, List.of(key(sessionId)), Long.toString(memberId), tokenHash,
-				Long.toString(createdAt.toEpochMilli()), Long.toString(ttl.toMillis()));
+	public Instant create(String sessionId, long memberId, String tokenHash, Duration ttl) {
+		Long createdAt = this.redisTemplate.execute(CREATE_SCRIPT, List.of(key(sessionId)), Long.toString(memberId),
+				tokenHash, Long.toString(ttl.toMillis()));
+		return Instant.ofEpochMilli((createdAt != null) ? createdAt : 0L);
 	}
 
 	@Override
-	public List<String> register(long memberId, String sessionId, Instant createdAt, int maxSessions,
-			Duration listTtl) {
+	public void track(long memberId, String sessionId, Instant lastUsedAt, Duration listTtl) {
 		String listKey = memberKey(memberId);
-		this.redisTemplate.opsForZSet().add(listKey, sessionId, createdAt.toEpochMilli());
+		this.redisTemplate.opsForZSet().add(listKey, sessionId, lastUsedAt.toEpochMilli());
 		this.redisTemplate.expire(listKey, listTtl);
+	}
+
+	@Override
+	public List<String> enforceLimit(long memberId, int maxSessions) {
+		String listKey = memberKey(memberId);
 		Set<String> sessionIds = this.redisTemplate.opsForZSet().range(listKey, 0, -1);
 		if (sessionIds == null) {
 			return List.of();
 		}
-		// 오래된 순으로 살아 있는 세션만 남기고, 만료·삭제된 세션은 목록에서 뺀다.
+		// 오래 쓰지 않은 순으로 살아 있는 세션만 남기고, 만료·삭제된 세션은 목록에서 뺀다.
 		List<String> alive = new ArrayList<>();
 		List<String> gone = new ArrayList<>();
 		for (String id : sessionIds) {
@@ -170,20 +209,23 @@ public class ValkeyDeviceSessionStore implements DeviceSessionStore {
 	@Override
 	public Optional<Long> findOwner(String sessionId, String tokenHash) {
 		List<Object> values = this.redisTemplate.opsForHash()
-			.multiGet(key(sessionId), List.of(MEMBER, CURRENT, ALTERNATE, PREVIOUS));
+			.multiGet(key(sessionId), List.of(MEMBER, CURRENT, ALTERNATES, PREVIOUS));
 		Object member = values.get(0);
-		if (member == null || !values.subList(1, 4).contains(tokenHash)) {
+		if (member == null) {
 			return Optional.empty();
 		}
-		return Optional.of(Long.parseLong(member.toString()));
+		Object alternates = values.get(2);
+		boolean matches = tokenHash.equals(values.get(1)) || tokenHash.equals(values.get(3))
+				|| (alternates != null && Arrays.asList(alternates.toString().split(",")).contains(tokenHash));
+		return matches ? Optional.of(Long.parseLong(member.toString())) : Optional.empty();
 	}
 
 	@Override
-	public Rotation rotate(String sessionId, String presentedHash, String newHash, Instant now, Duration reuseGrace,
-			Duration ttl, Duration maxLifetime) {
+	public Rotation rotate(String sessionId, String presentedHash, String newHash, Duration reuseGrace, Duration ttl,
+			Duration maxLifetime) {
 		String result = this.redisTemplate.execute(ROTATE_SCRIPT, List.of(key(sessionId)), presentedHash, newHash,
-				Long.toString(now.toEpochMilli()), Long.toString(now.plus(reuseGrace).toEpochMilli()),
-				Long.toString(ttl.toMillis()), Long.toString(maxLifetime.toMillis()));
+				Long.toString(reuseGrace.toMillis()), Long.toString(ttl.toMillis()),
+				Long.toString(maxLifetime.toMillis()), Integer.toString(MAX_ALTERNATES));
 		if (result == null) {
 			return Rotation.INVALID;
 		}

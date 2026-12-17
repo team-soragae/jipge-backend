@@ -30,7 +30,7 @@ public enum CommonErrorCode implements ErrorCode {
 	/** 입력 형식 오류(잘못된 JSON, 필수 값 누락, 타입 불일치)와 Bean Validation 실패. 실패한 필드는 {@code errors}에 담긴다. */
 	VALIDATION_FAILED(HttpStatus.UNPROCESSABLE_CONTENT, "입력 값을 확인해주세요."),
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "일시적인 오류가 발생했습니다. 잠시 후 다시 시도해주세요."),
-	/** 외부 서비스(AI 서버, LLM, 공공데이터 등)가 응답하지 않고 대체할 저장 데이터도 없음. */
+	/** 외부 서비스(AI 서버, LLM, 공공데이터 등)나 저장소(DB, Valkey)가 응답하지 않고 대체할 저장 데이터도 없음. */
 	UPSTREAM_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "지금은 이 정보를 가져올 수 없어요. 잠시 후 다시 시도해주세요.");
 
 	/** 위 코드에 대응하지 않는 상태(415 등)로 응답할 때의 코드. (jipge-ai와 동일) */

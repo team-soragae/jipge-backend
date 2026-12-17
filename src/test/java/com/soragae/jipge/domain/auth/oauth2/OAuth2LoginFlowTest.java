@@ -12,12 +12,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
-import org.springframework.mock.web.MockHttpSession;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.util.UriComponents;
 import org.springframework.web.util.UriComponentsBuilder;
 import org.springframework.web.util.UriUtils;
+
+import jakarta.servlet.http.Cookie;
 
 /**
  * 구글 로그인 시작과 콜백 실패 흐름을 실제 Security 필터 체인으로 검증한다(jipge-infra DB 필요).
@@ -36,6 +39,9 @@ class OAuth2LoginFlowTest {
 
 	@Autowired
 	private MockMvc mockMvc;
+
+	@Autowired
+	private LoginRequestCookieRepository repository;
 
 	@Test
 	void 로그인을_시작하면_PKCE와_nonce를_담아_구글_로그인으로_보낸다() throws Exception {
@@ -57,7 +63,23 @@ class OAuth2LoginFlowTest {
 	}
 
 	@Test
-	void 돌아갈_경로를_세션에_보관한다() throws Exception {
+	void 인증_요청을_서버_세션이_아닌_암호화한_쿠키에_10분_동안_보관한다() throws Exception {
+		// when
+		MvcResult result = mockMvc.perform(get(START_URI).param("returnTo", "/chat/c_01")).andReturn();
+
+		// then: 서버에 로그인 대기 상태가 남지 않는다
+		assertThat(result.getRequest().getSession(false)).isNull();
+		assertThat(result.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).singleElement()
+			.satisfies((cookie) -> assertThat(cookie).startsWith(repository.cookieName() + "=")
+				.contains("Path=/api/v1/auth/oauth2", "Max-Age=600", "HttpOnly", "SameSite=Lax")
+				.doesNotContain("JSESSIONID")
+				.doesNotContain("/chat/c_01"));
+		// 쿠키 한 개의 브라우저 저장 한도(4096바이트)보다 충분히 작다
+		assertThat(loginCookieOf(result).getValue().length()).isLessThan(3500);
+	}
+
+	@Test
+	void 돌아갈_경로를_인증_요청과_함께_보관한다() throws Exception {
 		// when
 		MvcResult result = mockMvc.perform(get(START_URI).param("returnTo", "/chat/c_01")).andReturn();
 
@@ -85,21 +107,38 @@ class OAuth2LoginFlowTest {
 	}
 
 	@Test
-	void 구글_화면에서_로그인을_취소하면_로그인_화면에_취소를_알리고_로그인_세션을_지운다() throws Exception {
-		// given: 로그인을 시작해 세션에 인증 요청(state)이 보관된 상태
+	void 구글_화면에서_로그인을_취소하면_로그인_화면에_취소를_알리고_로그인_쿠키를_지운다() throws Exception {
+		// given: 로그인을 시작해 쿠키에 인증 요청(state)이 보관된 상태
 		MvcResult started = mockMvc.perform(get(START_URI)).andReturn();
-		MockHttpSession session = (MockHttpSession) started.getRequest().getSession(false);
 		String state = param(locationOf(started), "state");
-		// 로그인 세션은 5분만 유지한다(기본 30분이면 시작 URL 반복 호출로 메모리에 쌓인다)
-		assertThat(session.getMaxInactiveInterval()).isEqualTo(300);
 
 		// when: 구글이 동의 거부를 콜백으로 알린다
-		mockMvc.perform(get(CALLBACK_URI).session(session).param("error", "access_denied").param("state", state))
+		MvcResult result = mockMvc
+			.perform(get(CALLBACK_URI).cookie(loginCookieOf(started))
+				.param("error", "access_denied")
+				.param("state", state))
 			.andExpect(status().isFound())
-			.andExpect(redirectedUrl("/login?error=OAUTH_CANCELED"));
+			.andExpect(redirectedUrl("/login?error=OAUTH_CANCELED"))
+			.andReturn();
 
 		// then
-		assertThat(session.isInvalid()).isTrue();
+		assertThat(result.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+			.anySatisfy((cookie) -> assertThat(cookie).startsWith(repository.cookieName() + "=;").contains("Max-Age=0"));
+		assertThat(result.getRequest().getSession(false)).isNull();
+	}
+
+	@Test
+	void 로그인을_취소하면_돌아갈_화면을_로그인_화면에_넘긴다() throws Exception {
+		// given: 대화 화면에서 로그인을 시작했다
+		MvcResult started = mockMvc.perform(get(START_URI).param("returnTo", "/chat/c_01")).andReturn();
+		String state = param(locationOf(started), "state");
+
+		// when, then: 다시 로그인하면 대화 화면으로 돌아갈 수 있다
+		mockMvc
+			.perform(get(CALLBACK_URI).cookie(loginCookieOf(started))
+				.param("error", "access_denied")
+				.param("state", state))
+			.andExpect(redirectedUrl("/login?error=OAUTH_CANCELED&returnTo=%2Fchat%2Fc_01"));
 	}
 
 	@Test
@@ -113,10 +152,10 @@ class OAuth2LoginFlowTest {
 	void state가_다른_콜백은_실패로_처리한다() throws Exception {
 		// given
 		MvcResult started = mockMvc.perform(get(START_URI)).andReturn();
-		MockHttpSession session = (MockHttpSession) started.getRequest().getSession(false);
 
-		// when / then: 다른 사이트가 만든 콜백(CSRF)은 세션의 state와 맞지 않는다
-		mockMvc.perform(get(CALLBACK_URI).session(session).param("code", "code").param("state", "other-state"))
+		// when / then: 다른 사이트가 만든 콜백(CSRF)은 브라우저 쿠키의 state와 맞지 않는다
+		mockMvc
+			.perform(get(CALLBACK_URI).cookie(loginCookieOf(started)).param("code", "code").param("state", "other-state"))
 			.andExpect(status().isFound())
 			.andExpect(redirectedUrl("/login?error=OAUTH_FAILED"));
 	}
@@ -134,10 +173,20 @@ class OAuth2LoginFlowTest {
 		return UriUtils.decode(value, StandardCharsets.UTF_8);
 	}
 
-	private static Object returnToOf(MvcResult result) {
-		MockHttpSession session = (MockHttpSession) result.getRequest().getSession(false);
-		assertThat(session).isNotNull();
-		return session.getAttribute(ReturnToAuthorizationRequestResolver.RETURN_TO_SESSION_ATTRIBUTE);
+	private Cookie loginCookieOf(MvcResult result) {
+		Cookie cookie = result.getResponse().getCookie(repository.cookieName());
+		assertThat(cookie).isNotNull();
+		return cookie;
+	}
+
+	/** 시작 응답의 쿠키를 콜백처럼 다시 보내 보관된 돌아갈 경로를 꺼낸다. */
+	private Object returnToOf(MvcResult result) {
+		MockHttpServletRequest callback = new MockHttpServletRequest();
+		callback.setCookies(loginCookieOf(result));
+		callback.setParameter("state", param(locationOf(result), "state"));
+		OAuth2AuthorizationRequest authorizationRequest = repository.loadAuthorizationRequest(callback);
+		assertThat(authorizationRequest).isNotNull();
+		return authorizationRequest.getAttribute(ReturnToAuthorizationRequestResolver.RETURN_TO_ATTRIBUTE);
 	}
 
 }

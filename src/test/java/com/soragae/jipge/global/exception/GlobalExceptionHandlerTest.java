@@ -17,6 +17,8 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -289,6 +291,19 @@ class GlobalExceptionHandlerTest {
 
 	}
 
+	@Test
+	void 저장소에_연결할_수_없거나_시간이_초과되면_재시도할_수_있는_503으로_응답한다() throws Exception {
+		// when
+		ResultActions refused = mockMvc.perform(get(BASE + "/store-down").header(RequestIds.HEADER, REQUEST_ID));
+		ResultActions timeout = mockMvc.perform(get(BASE + "/store-timeout").header(RequestIds.HEADER, REQUEST_ID));
+
+		// then
+		assertErrorResponse(refused, HttpStatus.SERVICE_UNAVAILABLE, "UPSTREAM_UNAVAILABLE")
+			.andExpect(jsonPath("$.retryable").value(true));
+		assertErrorResponse(timeout, HttpStatus.SERVICE_UNAVAILABLE, "UPSTREAM_UNAVAILABLE");
+		assertThat(refused.andReturn().getResponse().getContentAsString()).doesNotContain(SECRET);
+	}
+
 	record TestRequest(@NotBlank String name, @Min(1) int age) {
 	}
 
@@ -311,6 +326,16 @@ class GlobalExceptionHandlerTest {
 		@GetMapping(BASE + "/external")
 		String external() {
 			throw new BusinessException(CommonErrorCode.UPSTREAM_UNAVAILABLE, new IllegalStateException(SECRET));
+		}
+
+		@GetMapping(BASE + "/store-down")
+		String storeDown() {
+			throw new RedisConnectionFailureException(SECRET);
+		}
+
+		@GetMapping(BASE + "/store-timeout")
+		String storeTimeout() {
+			throw new QueryTimeoutException(SECRET);
 		}
 
 		@PostMapping(BASE + "/body")

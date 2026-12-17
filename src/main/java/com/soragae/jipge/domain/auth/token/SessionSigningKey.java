@@ -1,5 +1,6 @@
 package com.soragae.jipge.domain.auth.token;
 
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.KeyPair;
@@ -10,6 +11,9 @@ import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.RSAPublicKeySpec;
 import java.util.Base64;
 import java.util.Map;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
@@ -123,6 +127,25 @@ public final class SessionSigningKey {
 	/** 서명에 쓸 개인키를 포함한 JWK Set. 서버 안에서만 쓰고 밖으로 내보내지 않는다. */
 	JWKSet privateJwkSet() {
 		return new JWKSet(this.rsaKey);
+	}
+
+	/**
+	 * 개인키에서 용도별 대칭 키(256비트)를 파생한다. 개인키를 HMAC-SHA256 키로, 용도 문자열을 메시지로 쓴다.
+	 *
+	 * <p>서버 안에서만 쓰는 값을 암호화할 때 새 비밀 값(환경 변수)을 늘리지 않으려고 쓴다. 서버가 여러 대여도 같은
+	 * 개인키를 쓰므로 같은 키가 나오고, 용도가 다르면 서로 다른 키가 나온다. 개인키를 바꾸면 파생 키도 바뀐다.
+	 *
+	 * @param purpose 키 용도. 용도마다 고유한 고정 문자열을 쓴다.
+	 */
+	public byte[] deriveKey(String purpose) {
+		try {
+			Mac mac = Mac.getInstance("HmacSHA256");
+			mac.init(new SecretKeySpec(this.rsaKey.toRSAPrivateKey().getEncoded(), "HmacSHA256"));
+			return mac.doFinal(purpose.getBytes(StandardCharsets.UTF_8));
+		}
+		catch (GeneralSecurityException | JOSEException ex) {
+			throw new IllegalStateException("Failed to derive a key from the JWT private key", ex);
+		}
 	}
 
 	/** 공개키만 담은 JWK Set의 JSON 객체({@code {"keys": [...]}}). */

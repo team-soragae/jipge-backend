@@ -2,6 +2,7 @@ package com.soragae.jipge.domain.auth.oauth2;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -29,6 +30,28 @@ class ReturnPathsTest {
 			"evil.example", "javascript:alert(1)", "/chat\r\nSet-Cookie: x=1", "/chat\t" })
 	void 다른_사이트로_해석될_수_있는_값은_메인_화면으로_바꾼다(String returnTo) {
 		assertThat(ReturnPaths.sanitize(returnTo)).isEqualTo(ReturnPaths.DEFAULT_PATH);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "/login", "/login?error=OAUTH_FAILED", "/LOGIN/", "/consent", "/consent?returnTo=%2F",
+			"/consent/terms", "/consent#top" })
+	void 로그인_흐름_화면은_되돌이_이동을_막기_위해_메인_화면으로_바꾼다(String returnTo) {
+		assertThat(ReturnPaths.sanitize(returnTo)).isEqualTo(ReturnPaths.DEFAULT_PATH);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "/loginhelp", "/consents", "/chat?from=/login" })
+	void 이름만_비슷한_경로는_허용한다(String returnTo) {
+		assertThat(ReturnPaths.sanitize(returnTo)).isEqualTo(returnTo);
+	}
+
+	@Test
+	void 돌아갈_경로를_쿼리로_붙인다() {
+		assertThat(ReturnPaths.withReturnTo("/consent", "/chat/c_01?tab=2"))
+			.isEqualTo("/consent?returnTo=%2Fchat%2Fc_01%3Ftab%3D2");
+		assertThat(ReturnPaths.withReturnTo("/login?error=OAUTH_FAILED", "/chat"))
+			.isEqualTo("/login?error=OAUTH_FAILED&returnTo=%2Fchat");
+		assertThat(ReturnPaths.withReturnTo("/consent", ReturnPaths.DEFAULT_PATH)).isEqualTo("/consent");
 	}
 
 	@ParameterizedTest

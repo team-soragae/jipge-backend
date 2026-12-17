@@ -29,7 +29,8 @@ import com.soragae.jipge.domain.auth.token.DeviceSessionStore.Rotation;
  *       있어야만 유효하고, 세션을 지우면 즉시 쓸 수 없다.</li>
  *   <li>한 번 쓰면 새 토큰으로 바뀐다(회전). 유효 기간(14일)은 회전할 때마다 새로 시작하지만, 로그인한 시각부터 최대
  *       수명(30일)을 넘지 않는다.</li>
- *   <li>회원당 기기 세션은 정해진 수(5개)까지만 유지한다. 넘으면 가장 오래된 세션을 지운다.</li>
+ *   <li>회원당 기기 세션은 정해진 수(5개)까지만 유지한다. 넘으면 가장 오래 쓰지 않은 세션을 지운다. 쿠키를 지워 버려진
+ *       세션이 실제로 쓰는 기기의 세션보다 먼저 정리된다.</li>
  *   <li>저장소에는 비밀값 대신 SHA-256 해시를 저장한다.</li>
  * </ul>
  */
@@ -73,16 +74,17 @@ public class DeviceSessionService {
 	/**
 	 * 회원의 기기 세션을 새로 만들고 첫 리프레시 토큰을 발급한다. 회원의 세션이 상한을 넘으면 가장 오래된 세션을 지운다.
 	 *
-	 * <p>상한 정리에 실패해도(Valkey 일시 장애) 로그인은 계속한다. 남은 세션은 다음 로그인 때 다시 정리된다.
+	 * <p>세션은 회원별 목록에 먼저 넣고 만든다. 목록에 넣지 못하면 세션을 만들지 않고 예외를 던진다(로그인 실패). 목록에
+	 * 없는 세션은 탈퇴할 때 지울 수 없기 때문이다. 상한 정리는 실패해도 로그인을 계속하며, 다음 로그인 때 다시 정리된다.
 	 */
 	public RefreshToken start(long memberId) {
 		String sessionId = randomBase64(SESSION_ID_BYTES);
 		String secret = randomBase64(SECRET_BYTES);
 		Instant issuedAt = Instant.now(this.clock);
-		this.store.create(sessionId, memberId, hash(secret), issuedAt, this.ttl);
+		this.store.track(memberId, sessionId, issuedAt, this.maxLifetime);
+		this.store.create(sessionId, memberId, hash(secret), this.ttl);
 		try {
-			List<String> evicted = this.store.register(memberId, sessionId, issuedAt, this.maxSessions,
-					this.maxLifetime);
+			List<String> evicted = this.store.enforceLimit(memberId, this.maxSessions);
 			if (!evicted.isEmpty()) {
 				log.info("Oldest sessions ended by session limit: memberId={}, sessionIds={}", memberId, evicted);
 			}
@@ -121,8 +123,8 @@ public class DeviceSessionService {
 		String sessionId = parsed.get().sessionId();
 		String secret = randomBase64(SECRET_BYTES);
 		Instant issuedAt = Instant.now(this.clock);
-		Rotation rotation = this.store.rotate(sessionId, parsed.get().secretHash(), hash(secret), issuedAt,
-				this.reuseGrace, this.ttl, this.maxLifetime);
+		Rotation rotation = this.store.rotate(sessionId, parsed.get().secretHash(), hash(secret), this.reuseGrace,
+				this.ttl, this.maxLifetime);
 		if (rotation.outcome() == Outcome.REUSED) {
 			log.warn("Refresh token reuse detected, session revoked: memberId={}, sessionId={}", rotation.memberId(),
 					sessionId);
@@ -138,6 +140,7 @@ public class DeviceSessionService {
 		if (!rotation.succeeded()) {
 			return Optional.empty();
 		}
+		touch(rotation.memberId(), sessionId, issuedAt);
 		return Optional.of(new RefreshToken(sessionId + "." + secret, sessionId, issuedAt,
 				issuedAt.plus(rotation.remaining())));
 	}
@@ -165,6 +168,16 @@ public class DeviceSessionService {
 	 */
 	public int revokeAllSessions(long memberId) {
 		return this.store.deleteAll(memberId);
+	}
+
+	/** 회원별 세션 목록의 마지막 사용 시각을 갱신한다. 상한 정리 순서에만 쓰이므로 실패해도 재발급은 계속한다. */
+	private void touch(long memberId, String sessionId, Instant usedAt) {
+		try {
+			this.store.track(memberId, sessionId, usedAt, this.maxLifetime);
+		}
+		catch (DataAccessException ex) {
+			log.warn("Could not record session use: memberId={}, sessionId={}", memberId, sessionId, ex);
+		}
 	}
 
 	private String randomBase64(int byteCount) {
