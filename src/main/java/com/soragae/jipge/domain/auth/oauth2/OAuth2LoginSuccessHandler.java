@@ -58,7 +58,7 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
 		String target = (loginMember.status() == MemberStatus.PENDING) ? CONSENT_PATH : returnTo;
 
 		try {
-			this.authSessionService.start(response, loginMember.memberId(), loginMember.role(), loginMember.status());
+			this.authSessionService.start(request, response, loginMember.memberId(), loginMember.role(), loginMember.status());
 		}
 		catch (DataAccessException ex) {
 			log.error("Social login failed: could not start session, memberId={}", loginMember.memberId(), ex);

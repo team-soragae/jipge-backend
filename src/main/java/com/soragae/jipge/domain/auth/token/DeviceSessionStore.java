@@ -1,0 +1,90 @@
+package com.soragae.jipge.domain.auth.token;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Optional;
+
+/**
+ * 기기 세션 저장소(API 명세 "리프레시", 테이블 정의서 "테이블로 만들지 않는 것").
+ *
+ * <p>로그인 한 번이 기기 세션 하나다. 세션은 회원 ID와 리프레시 토큰 해시를 기억한다.
+ *
+ * <ul>
+ *   <li>현재 토큰({@code current}): 지금 쓸 수 있는 토큰</li>
+ *   <li>대체 토큰({@code alternate}): 유예 시간 안에 직전 토큰으로 재발급해 준 토큰. 현재 토큰과 똑같이 쓸 수 있다.</li>
+ *   <li>직전 토큰({@code previous}): 바로 전에 회전된 토큰. 유예 시간 안이면 한 번 더 받아 주고, 지나서 들어오면
+ *       탈취로 보고 세션을 지운다.</li>
+ * </ul>
+ *
+ * <p>토큰 원문은 저장하지 않고 해시만 저장한다. 저장소가 유출되어도 해시로는 재발급을 받을 수 없다. 한 세션의 상태는
+ * 키 하나에 모아, 회전·폐기를 한 번에(원자적으로) 처리한다.
+ */
+public interface DeviceSessionStore extends ActiveSessions {
+
+	/** 새 기기 세션을 만든다. */
+	void create(String sessionId, long memberId, String tokenHash, Instant createdAt, Duration ttl);
+
+	/**
+	 * 토큰이 이 세션의 현재·대체·직전 토큰 중 하나이면 세션 주인을 돌려준다. 상태를 바꾸지 않는다(회전 전 회원 확인용).
+	 *
+	 * @return 세션이 있고 토큰이 일치하면 회원 ID, 아니면 빈 값
+	 */
+	Optional<Long> findOwner(String sessionId, String tokenHash);
+
+	/**
+	 * 리프레시 토큰을 회전한다. 확인과 변경은 한 번에 처리해 동시 요청 사이에 빈틈이 없다.
+	 *
+	 * @param presentedHash 클라이언트가 보낸 토큰의 해시
+	 * @param newHash 새로 발급할 토큰의 해시
+	 * @param now 현재 시각. 직전 토큰의 유예 시간을 판단한다.
+	 * @param reuseGrace 회전된 토큰을 한 번 더 받아 주는 시간
+	 * @param ttl 세션 유효 기간. 회전할 때마다 새로 시작한다.
+	 */
+	Rotation rotate(String sessionId, String presentedHash, String newHash, Instant now, Duration reuseGrace,
+			Duration ttl);
+
+	/**
+	 * 토큰이 이 세션의 것이면 세션을 지운다. 남의 세션 ID만 알아서는 지울 수 없다.
+	 *
+	 * @return 지웠으면 세션 주인, 세션이 없거나 토큰이 다르면 빈 값
+	 */
+	Optional<Long> revoke(String sessionId, String tokenHash);
+
+	/** 세션을 지운다. 서명을 확인한 세션 JWT의 {@code sid}로만 호출한다. 없는 세션이어도 오류 없이 끝난다. */
+	void delete(String sessionId);
+
+	/**
+	 * 회전 결과.
+	 *
+	 * @param outcome 결과 종류
+	 * @param memberId 세션 주인. {@link Outcome#INVALID}이면 0이다.
+	 */
+	record Rotation(Outcome outcome, long memberId) {
+
+		static final Rotation INVALID = new Rotation(Outcome.INVALID, 0L);
+
+		/** 새 토큰을 발급해도 되는지. */
+		public boolean succeeded() {
+			return this.outcome == Outcome.ROTATED || this.outcome == Outcome.GRACE;
+		}
+
+	}
+
+	/** 회전 결과 종류. */
+	enum Outcome {
+
+		/** 현재·대체 토큰으로 정상 회전했다. */
+		ROTATED,
+
+		/** 유예 시간 안에 직전 토큰이 다시 들어와 대체 토큰을 발급했다(응답 유실, 동시 재발급). */
+		GRACE,
+
+		/** 유예 시간이 지난 직전 토큰이 들어왔다. 탈취로 보고 세션을 지웠다. */
+		REUSED,
+
+		/** 세션이 없거나 이 세션의 토큰이 아니다. */
+		INVALID
+
+	}
+
+}

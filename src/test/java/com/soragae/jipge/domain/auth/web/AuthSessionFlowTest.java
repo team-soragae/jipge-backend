@@ -8,8 +8,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -17,6 +19,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -24,7 +27,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import com.soragae.jipge.domain.auth.service.AuthSessionService;
-import com.soragae.jipge.domain.auth.token.RefreshTokenService;
+import com.soragae.jipge.domain.auth.token.DeviceSessionStore;
 import com.soragae.jipge.domain.auth.token.SessionClaims;
 import com.soragae.jipge.domain.auth.token.SessionSigningKey;
 import com.soragae.jipge.domain.auth.token.SessionTokenService;
@@ -63,19 +66,19 @@ class AuthSessionFlowTest {
 	private SessionSigningKey signingKey;
 
 	@Autowired
-	private RefreshTokenService refreshTokenService;
+	private DeviceSessionStore deviceSessionStore;
 
 	@Autowired
 	private MemberRepository memberRepository;
 
 	private final List<Long> createdMemberIds = new ArrayList<>();
 
-	private final List<String> issuedRefreshTokens = new ArrayList<>();
+	private final Set<String> createdSessionIds = new HashSet<>();
 
-	/** 만든 회원과, 폐기되지 않고 남은 리프레시 토큰(Valkey에 14일 보관)을 지운다. */
+	/** 만든 회원과, 지워지지 않고 남은 기기 세션(Valkey에 14일 보관)을 지운다. */
 	@AfterEach
 	void cleanUp() {
-		issuedRefreshTokens.forEach(refreshTokenService::revoke);
+		createdSessionIds.forEach(deviceSessionStore::delete);
 		memberRepository.deleteAllById(createdMemberIds);
 	}
 
@@ -90,15 +93,15 @@ class AuthSessionFlowTest {
 			.andExpect(status().isNoContent())
 			.andReturn();
 
-		// then
-		Cookie session = result.getResponse().getCookie(SESSION_COOKIE);
-		Cookie refresh = result.getResponse().getCookie(REFRESH_COOKIE);
-		assertThat(sessionTokenService.verify(Objects.requireNonNull(session).getValue())).hasValueSatisfying(
-				(claims) -> assertThat(claims.memberId()).isEqualTo(memberId));
-		assertThat(Objects.requireNonNull(refresh).getValue())
-			.isNotEqualTo(Objects.requireNonNull(login.getCookie(REFRESH_COOKIE)).getValue());
-		// 쿠키는 토큰과 함께 만료된다(세션 30분, 리프레시 14일)
-		assertThat(session.getMaxAge()).isEqualTo(1800);
+		// then: 같은 기기 세션 안에서 토큰만 바뀐다
+		Cookie session = Objects.requireNonNull(result.getResponse().getCookie(SESSION_COOKIE));
+		Cookie refresh = Objects.requireNonNull(result.getResponse().getCookie(REFRESH_COOKIE));
+		SessionClaims claims = sessionTokenService.verify(session.getValue()).orElseThrow();
+		assertThat(claims.memberId()).isEqualTo(memberId);
+		assertThat(claims.sessionId()).isEqualTo(sessionIdOf(login.getCookie(REFRESH_COOKIE)));
+		assertThat(refresh.getValue()).isNotEqualTo(Objects.requireNonNull(login.getCookie(REFRESH_COOKIE)).getValue());
+		// 세션 쿠키도 JWT(30분)가 아니라 기기 세션(14일)만큼 유지한다. 만료된 JWT가 실려야 401로 재발급을 유도할 수 있다
+		assertThat(session.getMaxAge()).isEqualTo(1209600);
 		assertThat(refresh.getMaxAge()).isEqualTo(1209600);
 	}
 
@@ -121,20 +124,23 @@ class AuthSessionFlowTest {
 	}
 
 	@Test
-	void 동시에_재발급하면_늦은_요청에는_세션만_새로_발급한다() throws Exception {
-		// given: 두 탭이 같은 리프레시 쿠키로 거의 동시에 재발급한다
+	void 회전된_토큰이_유예_시간_안에_다시_오면_새_토큰을_발급하고_앞서_발급한_토큰도_쓸_수_있다() throws Exception {
+		// given: 첫 재발급의 응답을 받지 못했거나, 두 요청이 같은 쿠키로 거의 동시에 재발급한다
 		long memberId = createMember();
-		Cookie refresh = startSession(memberId).getCookie(REFRESH_COOKIE);
-		refresh(post("/api/v1/auth/refresh").cookie(refresh)).andExpect(status().isNoContent());
+		Cookie original = startSession(memberId).getCookie(REFRESH_COOKIE);
+		Cookie first = refresh(post("/api/v1/auth/refresh").cookie(original)).andExpect(status().isNoContent())
+			.andReturn()
+			.getResponse()
+			.getCookie(REFRESH_COOKIE);
 
 		// when
-		MvcResult late = refresh(post("/api/v1/auth/refresh").cookie(refresh))
-			.andExpect(status().isNoContent())
+		MvcResult late = refresh(post("/api/v1/auth/refresh").cookie(original)).andExpect(status().isNoContent())
 			.andReturn();
 
-		// then: 먼저 받은 새 리프레시 쿠키를 덮어쓰지 않는다
+		// then: 늦은 요청도 새 리프레시 토큰을 받고, 어느 응답이 브라우저에 남든 다음 재발급을 할 수 있다
 		assertThat(late.getResponse().getCookie(SESSION_COOKIE)).isNotNull();
-		assertThat(late.getResponse().getCookie(REFRESH_COOKIE)).isNull();
+		assertThat(late.getResponse().getCookie(REFRESH_COOKIE)).isNotNull();
+		refresh(post("/api/v1/auth/refresh").cookie(first)).andExpect(status().isNoContent());
 	}
 
 	@Test
@@ -144,19 +150,25 @@ class AuthSessionFlowTest {
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("SESSION_EXPIRED"))
 			.andReturn();
-		MvcResult unknown = mockMvc
+		MvcResult malformed = mockMvc
 			.perform(post("/api/v1/auth/refresh").cookie(new Cookie(REFRESH_COOKIE, "unknown-token")))
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("SESSION_EXPIRED"))
 			.andReturn();
+		MvcResult unknown = mockMvc
+			.perform(post("/api/v1/auth/refresh")
+				.cookie(new Cookie(REFRESH_COOKIE, "A".repeat(22) + "." + "B".repeat(43))))
+			.andExpect(status().isUnauthorized())
+			.andReturn();
 
 		// then
 		assertCookiesCleared(missing.getResponse());
+		assertCookiesCleared(malformed.getResponse());
 		assertCookiesCleared(unknown.getResponse());
 	}
 
 	@Test
-	void 탈퇴한_회원의_리프레시_토큰은_거부한다() throws Exception {
+	void 탈퇴한_회원의_리프레시_토큰은_거부하고_기기_세션을_지운다() throws Exception {
 		// given
 		long memberId = createMember();
 		Cookie refresh = startSession(memberId).getCookie(REFRESH_COOKIE);
@@ -166,10 +178,11 @@ class AuthSessionFlowTest {
 		refresh(post("/api/v1/auth/refresh").cookie(refresh))
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("SESSION_EXPIRED"));
+		assertThat(deviceSessionStore.isActive(sessionIdOf(refresh))).isFalse();
 	}
 
 	@Test
-	void 로그아웃하면_세션을_차단하고_리프레시_토큰을_폐기하고_쿠키를_지운다() throws Exception {
+	void 로그아웃하면_기기_세션을_지워_세션_JWT와_리프레시_토큰이_즉시_무효가_된다() throws Exception {
 		// given
 		long memberId = createMember();
 		MockHttpServletResponse login = startSession(memberId);
@@ -185,6 +198,41 @@ class AuthSessionFlowTest {
 		assertCookiesCleared(result.getResponse());
 		assertThat(sessionTokenService.verify(Objects.requireNonNull(session).getValue())).isEmpty();
 		refresh(post("/api/v1/auth/refresh").cookie(refresh)).andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void 세션_쿠키만_있어도_로그아웃하면_기기_세션을_지운다() throws Exception {
+		// given
+		long memberId = createMember();
+		MockHttpServletResponse login = startSession(memberId);
+
+		// when
+		mockMvc.perform(post("/api/v1/auth/logout").cookie(login.getCookie(SESSION_COOKIE)))
+			.andExpect(status().isNoContent());
+
+		// then
+		refresh(post("/api/v1/auth/refresh").cookie(login.getCookie(REFRESH_COOKIE)))
+			.andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void 같은_브라우저에서_다시_로그인하면_이전_세션을_지운다() throws Exception {
+		// given: A로 로그인한 브라우저에서 로그아웃하지 않고 B로 로그인한다
+		long memberA = createMember();
+		long memberB = createMember();
+		MockHttpServletResponse loginA = startSession(memberA);
+		MockHttpServletRequest callback = new MockHttpServletRequest();
+		callback.setCookies(loginA.getCookie(SESSION_COOKIE), loginA.getCookie(REFRESH_COOKIE));
+
+		// when
+		MockHttpServletResponse loginB = startSession(callback, memberB);
+
+		// then: A의 세션은 지워지고 B의 세션만 남는다
+		assertThat(sessionTokenService.verify(Objects.requireNonNull(loginA.getCookie(SESSION_COOKIE)).getValue()))
+			.isEmpty();
+		refresh(post("/api/v1/auth/refresh").cookie(loginA.getCookie(REFRESH_COOKIE)))
+			.andExpect(status().isUnauthorized());
+		assertThat(verifySession(loginB).memberId()).isEqualTo(memberB);
 	}
 
 	@Test
@@ -207,14 +255,9 @@ class AuthSessionFlowTest {
 			.andExpect(jsonPath("$.keys[0].d").doesNotExist());
 	}
 
-	/** 재발급 요청을 보내고, 응답으로 받은 새 리프레시 토큰을 정리 대상으로 기억한다. */
+	/** 재발급 요청을 보낸다. 재발급은 기존 기기 세션 안에서만 일어나므로 정리할 세션이 늘지 않는다. */
 	private ResultActions refresh(MockHttpServletRequestBuilder request) throws Exception {
-		ResultActions actions = mockMvc.perform(request);
-		Cookie refresh = actions.andReturn().getResponse().getCookie(REFRESH_COOKIE);
-		if (refresh != null && !refresh.getValue().isEmpty()) {
-			issuedRefreshTokens.add(refresh.getValue());
-		}
-		return actions;
+		return mockMvc.perform(request);
 	}
 
 	private long createMember() {
@@ -224,10 +267,21 @@ class AuthSessionFlowTest {
 	}
 
 	private MockHttpServletResponse startSession(long memberId) {
+		return startSession(new MockHttpServletRequest(), memberId);
+	}
+
+	/** 로그인 콜백 요청({@code request}, 브라우저에 남은 쿠키 포함)으로 로그인 상태를 만든다. */
+	private MockHttpServletResponse startSession(MockHttpServletRequest request, long memberId) {
 		MockHttpServletResponse response = new MockHttpServletResponse();
-		authSessionService.start(response, memberId, MemberRole.USER, MemberStatus.PENDING);
-		issuedRefreshTokens.add(Objects.requireNonNull(response.getCookie(REFRESH_COOKIE)).getValue());
+		authSessionService.start(request, response, memberId, MemberRole.USER, MemberStatus.PENDING);
+		createdSessionIds.add(sessionIdOf(response.getCookie(REFRESH_COOKIE)));
 		return response;
+	}
+
+	/** 리프레시 토큰({@code 세션 ID.비밀값})에서 기기 세션 ID를 꺼낸다. */
+	private static String sessionIdOf(Cookie refresh) {
+		String value = Objects.requireNonNull(refresh).getValue();
+		return value.substring(0, value.indexOf('.'));
 	}
 
 	private SessionClaims verifySession(MockHttpServletResponse response) {

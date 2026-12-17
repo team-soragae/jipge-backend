@@ -1,0 +1,185 @@
+package com.soragae.jipge.domain.auth.token;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Optional;
+import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+import com.soragae.jipge.domain.auth.token.DeviceSessionStore.Outcome;
+import com.soragae.jipge.domain.auth.token.DeviceSessionStore.Rotation;
+
+/**
+ * 기기 세션과 그 리프레시 토큰을 만들고·회전하고·폐기한다(API 명세 {@code POST /api/v1/auth/refresh}).
+ *
+ * <ul>
+ *   <li>로그인 한 번이 기기 세션 하나다. 세션 JWT의 {@code sid}와 리프레시 토큰이 같은 세션을 가리킨다.</li>
+ *   <li>리프레시 토큰은 {@code 세션 ID.비밀값} 형식의 난수다(세션 ID 128비트, 비밀값 256비트). JWT가 아니므로 저장소에
+ *       있어야만 유효하고, 세션을 지우면 즉시 쓸 수 없다.</li>
+ *   <li>한 번 쓰면 새 토큰으로 바뀐다(회전). 유효 기간(14일)은 회전할 때마다 새로 시작한다.</li>
+ *   <li>저장소에는 비밀값 대신 SHA-256 해시를 저장한다.</li>
+ * </ul>
+ */
+@Service
+public class DeviceSessionService {
+
+	private static final Logger log = LoggerFactory.getLogger(DeviceSessionService.class);
+
+	private static final int SESSION_ID_BYTES = 16;
+
+	private static final int SECRET_BYTES = 32;
+
+	/** 세션 ID(22자)와 비밀값(43자)을 점으로 이은 Base64URL 문자열. */
+	private static final Pattern TOKEN_FORMAT = Pattern.compile("([A-Za-z0-9_-]{22})\\.([A-Za-z0-9_-]{43})");
+
+	private static final Base64.Encoder BASE64_URL = Base64.getUrlEncoder().withoutPadding();
+
+	private final SecureRandom secureRandom = new SecureRandom();
+
+	private final DeviceSessionStore store;
+
+	private final Clock clock;
+
+	private final Duration ttl;
+
+	private final Duration reuseGrace;
+
+	public DeviceSessionService(DeviceSessionStore store, AuthProperties properties, Clock clock) {
+		this.store = store;
+		this.clock = clock;
+		this.ttl = properties.refresh().ttl();
+		this.reuseGrace = properties.refresh().reuseGrace();
+	}
+
+	/** 회원의 기기 세션을 새로 만들고 첫 리프레시 토큰을 발급한다. */
+	public RefreshToken start(long memberId) {
+		String sessionId = randomBase64(SESSION_ID_BYTES);
+		String secret = randomBase64(SECRET_BYTES);
+		Instant issuedAt = Instant.now(this.clock);
+		this.store.create(sessionId, memberId, hash(secret), issuedAt, this.ttl);
+		return new RefreshToken(sessionId + "." + secret, sessionId, issuedAt, issuedAt.plus(this.ttl));
+	}
+
+	/**
+	 * 리프레시 토큰의 세션 주인을 확인한다. 세션을 바꾸지 않으므로, 회전하기 전에 회원이 아직 있는지 확인하는 데 쓴다.
+	 *
+	 * @return 유효한 형식이고 세션의 토큰과 일치하면 세션 ID와 회원 ID, 아니면 빈 값
+	 */
+	public Optional<SessionOwner> findOwner(String refreshToken) {
+		return parse(refreshToken).flatMap((parsed) -> this.store.findOwner(parsed.sessionId(), parsed.secretHash())
+			.map((memberId) -> new SessionOwner(parsed.sessionId(), memberId)));
+	}
+
+	/**
+	 * 리프레시 토큰을 회전해 새 토큰을 발급한다.
+	 *
+	 * <p>응답을 받지 못해 같은 토큰으로 다시 요청하거나, 여러 요청이 동시에 재발급하면, 늦은 요청은 이미 회전된 토큰을
+	 * 보낸다. 유예 시간 안이면 이 요청에도 새 토큰을 발급하고, 앞서 발급한 토큰도 계속 쓸 수 있게 둔다. 유예 시간이 지난
+	 * 뒤에 회전된 토큰이 들어오면 탈취로 보고 세션을 지운다.
+	 *
+	 * @return 새 리프레시 토큰. 형식이 틀렸거나, 세션이 없거나, 재사용이 감지되면 빈 값
+	 */
+	public Optional<RefreshToken> rotate(String refreshToken) {
+		Optional<ParsedToken> parsed = parse(refreshToken);
+		if (parsed.isEmpty()) {
+			return Optional.empty();
+		}
+		String sessionId = parsed.get().sessionId();
+		String secret = randomBase64(SECRET_BYTES);
+		Instant issuedAt = Instant.now(this.clock);
+		Rotation rotation = this.store.rotate(sessionId, parsed.get().secretHash(), hash(secret), issuedAt,
+				this.reuseGrace, this.ttl);
+		if (rotation.outcome() == Outcome.REUSED) {
+			log.warn("Refresh token reuse detected, session revoked: memberId={}, sessionId={}", rotation.memberId(),
+					sessionId);
+		}
+		else if (rotation.outcome() == Outcome.GRACE) {
+			log.info("Session refreshed with recently rotated token: memberId={}, sessionId={}", rotation.memberId(),
+					sessionId);
+		}
+		if (!rotation.succeeded()) {
+			return Optional.empty();
+		}
+		return Optional.of(new RefreshToken(sessionId + "." + secret, sessionId, issuedAt, issuedAt.plus(this.ttl)));
+	}
+
+	/**
+	 * 리프레시 토큰의 기기 세션을 지운다. 형식이 틀렸거나, 없거나, 이 세션의 토큰이 아니면 아무것도 하지 않는다.
+	 *
+	 * @return 지운 세션의 주인
+	 */
+	public Optional<SessionOwner> revoke(String refreshToken) {
+		return parse(refreshToken).flatMap((parsed) -> this.store.revoke(parsed.sessionId(), parsed.secretHash())
+			.map((memberId) -> new SessionOwner(parsed.sessionId(), memberId)));
+	}
+
+	/** 기기 세션을 지운다. 서명을 확인한 세션 JWT의 {@code sid}로만 호출한다. */
+	public void revokeSession(String sessionId) {
+		this.store.delete(sessionId);
+	}
+
+	private String randomBase64(int byteCount) {
+		byte[] bytes = new byte[byteCount];
+		this.secureRandom.nextBytes(bytes);
+		return BASE64_URL.encodeToString(bytes);
+	}
+
+	private static Optional<ParsedToken> parse(String refreshToken) {
+		var matcher = TOKEN_FORMAT.matcher(refreshToken);
+		if (!matcher.matches()) {
+			return Optional.empty();
+		}
+		return Optional.of(new ParsedToken(matcher.group(1), hash(matcher.group(2))));
+	}
+
+	static String hash(String value) {
+		try {
+			MessageDigest digest = MessageDigest.getInstance("SHA-256");
+			return BASE64_URL.encodeToString(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
+		}
+		catch (NoSuchAlgorithmException ex) {
+			throw new IllegalStateException("SHA-256 is not available", ex);
+		}
+	}
+
+	private record ParsedToken(String sessionId, String secretHash) {
+
+	}
+
+	/**
+	 * 기기 세션의 주인.
+	 *
+	 * @param sessionId 세션 ID
+	 * @param memberId 회원 ID
+	 */
+	public record SessionOwner(String sessionId, long memberId) {
+
+	}
+
+	/**
+	 * 발급한 리프레시 토큰.
+	 *
+	 * @param value 토큰 원문({@code 세션 ID.비밀값}). 리프레시 쿠키 값이며 로그에 남기지 않는다.
+	 * @param sessionId 기기 세션 ID. 세션 JWT의 {@code sid}가 된다.
+	 * @param issuedAt 발급 시각
+	 * @param expiresAt 만료 시각
+	 */
+	public record RefreshToken(String value, String sessionId, Instant issuedAt, Instant expiresAt) {
+
+		@Override
+		public String toString() {
+			return "RefreshToken[sessionId=" + this.sessionId + ", expiresAt=" + this.expiresAt + "]";
+		}
+
+	}
+
+}

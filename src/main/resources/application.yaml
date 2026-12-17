@@ -13,11 +13,14 @@ spring:
     open-in-view: false
   data:
     redis:
-      # Valkey(Redis 호환). 리프레시 토큰, 로그아웃한 JWT 차단 목록, 사용량 카운터, 비회원 대화를 저장한다.
+      # Valkey(Redis 호환). 기기 세션(리프레시 토큰), 사용량 카운터, 비회원 대화를 저장한다.
       # 기본값은 jipge-infra의 로컬 Valkey(127.0.0.1:16379, 비밀번호 없음)다.
       host: ${VALKEY_HOST:localhost}
       port: ${VALKEY_PORT:16379}
       password: ${VALKEY_PASSWORD:}
+      # 기본값(명령 60초)이면 Valkey가 멈췄을 때 요청 스레드가 60초씩 묶인다. 짧게 끊고 오류로 응답한다.
+      connect-timeout: 1s
+      timeout: 2s
   security:
     oauth2:
       client:

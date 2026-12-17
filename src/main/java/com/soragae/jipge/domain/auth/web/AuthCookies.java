@@ -20,7 +20,7 @@ import jakarta.servlet.http.HttpServletResponse;
  *
  * <table>
  *   <tr><th>쿠키</th><th>운영(HTTPS)</th><th>로컬(HTTP)</th><th>Path</th><th>유효 기간</th></tr>
- *   <tr><td>세션 JWT</td><td>{@code __Host-session}</td><td>{@code session}</td><td>{@code /}</td><td>30분</td></tr>
+ *   <tr><td>세션 JWT</td><td>{@code __Host-session}</td><td>{@code session}</td><td>{@code /}</td><td>14일</td></tr>
  *   <tr><td>리프레시</td><td>{@code __Secure-refresh}</td><td>{@code refresh}</td><td>{@value #REFRESH_COOKIE_PATH}</td>
  *       <td>14일</td></tr>
  * </table>
@@ -29,6 +29,8 @@ import jakarta.servlet.http.HttpServletResponse;
  *   <li>모두 {@code HttpOnly}라 JavaScript가 읽을 수 없다(XSS로 토큰을 빼 가지 못한다).</li>
  *   <li>{@code SameSite=Lax}: 다른 사이트에서 링크로 들어오거나 구글 로그인 후 돌아올 때(최상위 이동)는 쿠키를 보내고,
  *       다른 사이트가 보내는 POST 요청에는 보내지 않는다. CSRF는 #10의 이중 제출 검사로 한 번 더 막는다.</li>
+ *   <li>세션 쿠키는 JWT(30분)보다 오래 유지한다. 만료된 JWT도 요청에 실려야 서버가 "만료된 회원"으로 판단해 401로
+ *       응답하고, 프론트엔드가 재발급할 수 있다. 쿠키가 먼저 사라지면 회원이 비회원으로 처리된다.</li>
  *   <li>리프레시 쿠키는 재발급·로그아웃 경로({@value #REFRESH_COOKIE_PATH})에만 전송되어 노출을 줄인다.</li>
  *   <li>{@code __Host-} 쿠키는 {@code Secure}, {@code Path=/}, {@code Domain} 없음이 필수이며 다른 하위 도메인이 덮어쓸
  *       수 없다. 브라우저는 HTTP에서 이런 쿠키를 저장하지 않으므로 로컬에서는 접두어와 {@code Secure}를 뺀다.</li>
@@ -77,7 +79,7 @@ public class AuthCookies {
 	/**
 	 * 세션 JWT 쿠키를 쓴다.
 	 *
-	 * @param maxAge 쿠키 유효 기간. 쿠키가 JWT와 함께 만료되도록 JWT의 유효 기간({@code exp - iat})을 준다.
+	 * @param maxAge 쿠키 유효 기간. JWT가 아니라 기기 세션의 유효 기간을 준다(JWT 만료는 {@code exp}로 판단한다).
 	 */
 	public void writeSession(HttpServletResponse response, String value, Duration maxAge) {
 		add(response, this.sessionCookieName, value, "/", maxAge);
@@ -86,7 +88,7 @@ public class AuthCookies {
 	/**
 	 * 리프레시 쿠키를 쓴다.
 	 *
-	 * @param maxAge 쿠키 유효 기간. 리프레시 토큰의 유효 기간을 준다.
+	 * @param maxAge 쿠키 유효 기간. 기기 세션의 유효 기간을 준다.
 	 */
 	public void writeRefresh(HttpServletResponse response, String value, Duration maxAge) {
 		add(response, this.refreshCookieName, value, REFRESH_COOKIE_PATH, maxAge);

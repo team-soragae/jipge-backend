@@ -48,9 +48,10 @@ public record AuthProperties(Jwt jwt, Refresh refresh, Cookie cookie) {
 	/**
 	 * 리프레시 토큰 설정.
 	 *
-	 * @param ttl 리프레시 토큰과 리프레시 쿠키의 유효 기간(명세: 14일). 회전할 때마다 새로 시작한다.
-	 * @param reuseGrace 회전된(이미 쓴) 리프레시 토큰을 한 번 더 받아 주는 시간. 여러 탭이 거의 동시에 재발급을 요청하면
-	 *        늦은 요청은 이미 회전된 토큰을 보내므로, 이 시간 안이면 로그아웃시키지 않고 세션 JWT만 새로 발급한다.
+	 * @param ttl 기기 세션, 리프레시 토큰, 인증 쿠키의 유효 기간(명세: 14일). 회전할 때마다 새로 시작한다.
+	 * @param reuseGrace 회전된(이미 쓴) 리프레시 토큰을 한 번 더 받아 주는 시간. 응답을 받지 못해 다시 요청하거나 여러
+	 *        요청이 동시에 재발급하면 늦은 요청은 이미 회전된 토큰을 보내므로, 이 시간 안이면 새 토큰을 발급한다. 시간이
+	 *        지나서 들어오면 탈취로 보고 기기 세션을 지운다.
 	 */
 	public record Refresh(Duration ttl, Duration reuseGrace) {
 

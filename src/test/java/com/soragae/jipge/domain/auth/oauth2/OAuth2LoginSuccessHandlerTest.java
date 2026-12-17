@@ -41,21 +41,21 @@ class OAuth2LoginSuccessHandlerTest {
 	@Test
 	void 약관_동의_전_회원에게도_로그인_상태를_시작한다() throws Exception {
 		// given
+		MockHttpServletRequest request = callbackRequest("/chat/c_01");
 		MockHttpServletResponse response = new MockHttpServletResponse();
 
 		// when
-		handler.onAuthenticationSuccess(callbackRequest("/chat/c_01"), response,
-				authentication(MemberStatus.PENDING));
+		handler.onAuthenticationSuccess(request, response, authentication(MemberStatus.PENDING));
 
 		// then
-		verify(authSessionService).start(response, 1L, MemberRole.USER, MemberStatus.PENDING);
+		verify(authSessionService).start(request, response, 1L, MemberRole.USER, MemberStatus.PENDING);
 	}
 
 	@Test
 	void 로그인_상태를_시작하지_못하면_로그인_실패로_알린다() throws Exception {
-		// given: 리프레시 토큰을 저장할 Valkey가 응답하지 않는다
+		// given: 기기 세션을 저장할 Valkey가 응답하지 않는다
 		willThrow(new QueryTimeoutException("timeout")).given(authSessionService)
-			.start(any(), any(Long.class), any(), any());
+			.start(any(), any(), any(Long.class), any(), any());
 		MockHttpServletRequest request = callbackRequest("/chat/c_01");
 		MockHttpSession session = (MockHttpSession) request.getSession();
 		MockHttpServletResponse response = new MockHttpServletResponse();

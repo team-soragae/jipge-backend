@@ -29,16 +29,17 @@ public class AuthController {
 
 	@Operation(summary = "세션 재발급",
 			description = "리프레시 쿠키로 세션 JWT 쿠키를 다시 발급하고 리프레시 쿠키를 회전한다. "
-					+ "세션 쿠키가 만료되어 API가 401을 돌려주면 호출한다.")
+					+ "세션 JWT가 만료되어 API가 401 SESSION_EXPIRED를 돌려주면 호출한다.")
 	@ApiResponse(responseCode = "204", description = "새 세션·리프레시 쿠키 발급")
-	@ApiResponse(responseCode = "401", description = "SESSION_EXPIRED: 리프레시 쿠키가 없거나 만료됨. 인증 쿠키를 지운다.")
+	@ApiResponse(responseCode = "401",
+			description = "SESSION_EXPIRED: 리프레시 쿠키가 없거나, 만료·폐기되었거나, 재사용이 감지됨. 인증 쿠키를 지운다.")
 	@PostMapping("/refresh")
 	public ResponseEntity<Void> refresh(HttpServletRequest request, HttpServletResponse response) {
 		this.authSessionService.refresh(request, response);
 		return ResponseEntity.noContent().build();
 	}
 
-	@Operation(summary = "로그아웃", description = "세션 JWT를 차단하고 리프레시 토큰을 폐기하고 인증 쿠키를 지운다. "
+	@Operation(summary = "로그아웃", description = "인증 쿠키를 지우고 기기 세션을 삭제한다(그 세션의 세션 JWT·리프레시 토큰이 즉시 무효). "
 			+ "이미 로그아웃했거나 세션이 만료되었어도 204로 응답한다.")
 	@ApiResponse(responseCode = "204", description = "로그아웃 완료")
 	@PostMapping("/logout")

@@ -14,8 +14,10 @@ import com.soragae.jipge.domain.member.entity.MemberStatus;
  * @param role 권한({@code role})
  * @param status 가입 단계({@code status})
  * @param tokenId 토큰 ID({@code jti})
+ * @param sessionId 기기 세션 ID({@code sid})
  * @param expiresAt 만료 시각({@code exp})
  */
-public record SessionClaims(long memberId, MemberRole role, MemberStatus status, String tokenId, Instant expiresAt) {
+public record SessionClaims(long memberId, MemberRole role, MemberStatus status, String tokenId, String sessionId,
+		Instant expiresAt) {
 
 }
