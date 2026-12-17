@@ -1,3 +1,11 @@
+server:
+  servlet:
+    session:
+      cookie:
+        # HTTP 세션은 소셜 로그인 과정(state·nonce·PKCE, returnTo)에만 쓴다. 쿠키를 로그인 경로로 한정해
+        # 다른 요청에 실리지 않게 하고, 구글에서 돌아오는 최상위 이동에는 실리도록 SameSite=Lax로 둔다.
+        path: /api/v1/auth/oauth2
+        same-site: lax
 spring:
   application:
     name: jipge
@@ -50,8 +58,12 @@ jipge:
       session-ttl: 30m
     refresh:
       ttl: 14d
-      # 여러 탭이 동시에 재발급할 때, 이미 회전된 리프레시 토큰을 받아 주는 시간
+      # 응답 유실·동시 재발급으로 이미 회전된 리프레시 토큰이 다시 올 때 받아 주는 시간
       reuse-grace: 10s
+      # 재발급으로 연장해도 로그인 후 이 기간이 지나면 다시 로그인한다
+      max-lifetime: 30d
+      # 회원당 동시에 유지할 기기 세션 수. 넘으면 가장 오래된 세션을 지운다
+      max-sessions: 5
     cookie:
       # __Host-·__Secure- 접두어와 Secure 속성. HTTPS에서만 저장되므로 로컬 HTTP에서는 끈다.
       secure: true

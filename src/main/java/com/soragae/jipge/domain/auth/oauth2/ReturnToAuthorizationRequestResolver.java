@@ -18,6 +18,8 @@ import jakarta.servlet.http.HttpSession;
  *       공격을 막기 위해 권장되는 방식이다.</li>
  *   <li>로그인 후 돌아갈 경로({@code returnTo})를 검증해 HTTP 세션에 보관한다. 같은 세션에 인증 요청(state, nonce,
  *       PKCE 값)도 보관되며, 콜백 처리가 끝나면 세션을 무효화한다({@link LoginRedirector}).</li>
+ *   <li>로그인 세션은 {@value #LOGIN_SESSION_TIMEOUT_SECONDS}초 동안만 유지한다. 기본값(30분)이면 로그인 시작 URL만
+ *       반복 호출해도 세션이 서버 메모리에 오래 쌓인다. 구글 로그인을 마치기에는 충분한 시간이다.</li>
  *   <li>등록되지 않은 제공자 경로는 인증 요청으로 처리하지 않고 넘겨 404로 응답되게 한다. 기본 구현은 이때
  *       {@code InvalidClientRegistrationIdException}(공개되지 않은 {@link IllegalArgumentException} 하위 타입)을 던져
  *       500으로 응답된다.</li>
@@ -27,6 +29,9 @@ public class ReturnToAuthorizationRequestResolver implements OAuth2Authorization
 
 	/** 로그인 후 돌아갈 경로를 받는 요청 파라미터 이름(API 명세). */
 	public static final String RETURN_TO_PARAMETER = "returnTo";
+
+	/** 로그인 세션 유지 시간(초). 이 시간 안에 구글 로그인을 마치지 않으면 다시 시작해야 한다. */
+	static final int LOGIN_SESSION_TIMEOUT_SECONDS = 300;
 
 	static final String RETURN_TO_SESSION_ATTRIBUTE = ReturnToAuthorizationRequestResolver.class.getName()
 			+ ".RETURN_TO";
@@ -80,7 +85,9 @@ public class ReturnToAuthorizationRequestResolver implements OAuth2Authorization
 			@Nullable OAuth2AuthorizationRequest authorizationRequest) {
 		if (authorizationRequest != null) {
 			String returnTo = ReturnPaths.sanitize(request.getParameter(RETURN_TO_PARAMETER));
-			request.getSession().setAttribute(RETURN_TO_SESSION_ATTRIBUTE, returnTo);
+			HttpSession session = request.getSession();
+			session.setMaxInactiveInterval(LOGIN_SESSION_TIMEOUT_SECONDS);
+			session.setAttribute(RETURN_TO_SESSION_ATTRIBUTE, returnTo);
 		}
 		return authorizationRequest;
 	}

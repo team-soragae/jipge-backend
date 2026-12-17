@@ -80,7 +80,7 @@ class AuthCookiesTest {
 	private static AuthCookies cookies(boolean secure) {
 		return new AuthCookies(new AuthProperties(
 				new AuthProperties.Jwt(null, true, "jipge-backend", "jipge", Duration.ofMinutes(30)),
-				new AuthProperties.Refresh(Duration.ofDays(14), Duration.ofSeconds(10)),
+				new AuthProperties.Refresh(Duration.ofDays(14), Duration.ofSeconds(10), Duration.ofDays(30), 5),
 				new AuthProperties.Cookie(secure)));
 	}
 

@@ -75,10 +75,11 @@ class AuthSessionFlowTest {
 
 	private final Set<String> createdSessionIds = new HashSet<>();
 
-	/** 만든 회원과, 지워지지 않고 남은 기기 세션(Valkey에 14일 보관)을 지운다. */
+	/** 만든 회원과, 지워지지 않고 남은 기기 세션·회원별 세션 목록(Valkey에 보관)을 지운다. */
 	@AfterEach
 	void cleanUp() {
 		createdSessionIds.forEach(deviceSessionStore::delete);
+		createdMemberIds.forEach(deviceSessionStore::deleteAll);
 		memberRepository.deleteAllById(createdMemberIds);
 	}
 
@@ -242,6 +243,26 @@ class AuthSessionFlowTest {
 
 		// then
 		assertCookiesCleared(result.getResponse());
+	}
+
+	@Test
+	void 회원당_세션이_5개를_넘으면_가장_오래된_세션을_지운다() throws Exception {
+		// given: 서로 다른 기기 5대에서 로그인했다
+		long memberId = createMember();
+		List<MockHttpServletResponse> logins = new ArrayList<>();
+		for (int i = 0; i < 5; i++) {
+			logins.add(startSession(memberId));
+		}
+
+		// when: 6번째 기기에서 로그인한다
+		MockHttpServletResponse sixth = startSession(memberId);
+
+		// then
+		refresh(post("/api/v1/auth/refresh").cookie(logins.get(0).getCookie(REFRESH_COOKIE)))
+			.andExpect(status().isUnauthorized());
+		refresh(post("/api/v1/auth/refresh").cookie(logins.get(1).getCookie(REFRESH_COOKIE)))
+			.andExpect(status().isNoContent());
+		refresh(post("/api/v1/auth/refresh").cookie(sixth.getCookie(REFRESH_COOKIE))).andExpect(status().isNoContent());
 	}
 
 	@Test

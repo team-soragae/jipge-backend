@@ -8,11 +8,13 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
 import com.soragae.jipge.domain.auth.token.DeviceSessionStore.Outcome;
@@ -25,7 +27,9 @@ import com.soragae.jipge.domain.auth.token.DeviceSessionStore.Rotation;
  *   <li>로그인 한 번이 기기 세션 하나다. 세션 JWT의 {@code sid}와 리프레시 토큰이 같은 세션을 가리킨다.</li>
  *   <li>리프레시 토큰은 {@code 세션 ID.비밀값} 형식의 난수다(세션 ID 128비트, 비밀값 256비트). JWT가 아니므로 저장소에
  *       있어야만 유효하고, 세션을 지우면 즉시 쓸 수 없다.</li>
- *   <li>한 번 쓰면 새 토큰으로 바뀐다(회전). 유효 기간(14일)은 회전할 때마다 새로 시작한다.</li>
+ *   <li>한 번 쓰면 새 토큰으로 바뀐다(회전). 유효 기간(14일)은 회전할 때마다 새로 시작하지만, 로그인한 시각부터 최대
+ *       수명(30일)을 넘지 않는다.</li>
+ *   <li>회원당 기기 세션은 정해진 수(5개)까지만 유지한다. 넘으면 가장 오래된 세션을 지운다.</li>
  *   <li>저장소에는 비밀값 대신 SHA-256 해시를 저장한다.</li>
  * </ul>
  */
@@ -53,19 +57,39 @@ public class DeviceSessionService {
 
 	private final Duration reuseGrace;
 
+	private final Duration maxLifetime;
+
+	private final int maxSessions;
+
 	public DeviceSessionService(DeviceSessionStore store, AuthProperties properties, Clock clock) {
 		this.store = store;
 		this.clock = clock;
 		this.ttl = properties.refresh().ttl();
 		this.reuseGrace = properties.refresh().reuseGrace();
+		this.maxLifetime = properties.refresh().maxLifetime();
+		this.maxSessions = properties.refresh().maxSessions();
 	}
 
-	/** 회원의 기기 세션을 새로 만들고 첫 리프레시 토큰을 발급한다. */
+	/**
+	 * 회원의 기기 세션을 새로 만들고 첫 리프레시 토큰을 발급한다. 회원의 세션이 상한을 넘으면 가장 오래된 세션을 지운다.
+	 *
+	 * <p>상한 정리에 실패해도(Valkey 일시 장애) 로그인은 계속한다. 남은 세션은 다음 로그인 때 다시 정리된다.
+	 */
 	public RefreshToken start(long memberId) {
 		String sessionId = randomBase64(SESSION_ID_BYTES);
 		String secret = randomBase64(SECRET_BYTES);
 		Instant issuedAt = Instant.now(this.clock);
 		this.store.create(sessionId, memberId, hash(secret), issuedAt, this.ttl);
+		try {
+			List<String> evicted = this.store.register(memberId, sessionId, issuedAt, this.maxSessions,
+					this.maxLifetime);
+			if (!evicted.isEmpty()) {
+				log.info("Oldest sessions ended by session limit: memberId={}, sessionIds={}", memberId, evicted);
+			}
+		}
+		catch (DataAccessException ex) {
+			log.warn("Could not apply the session limit: memberId={}", memberId, ex);
+		}
 		return new RefreshToken(sessionId + "." + secret, sessionId, issuedAt, issuedAt.plus(this.ttl));
 	}
 
@@ -86,7 +110,8 @@ public class DeviceSessionService {
 	 * 보낸다. 유예 시간 안이면 이 요청에도 새 토큰을 발급하고, 앞서 발급한 토큰도 계속 쓸 수 있게 둔다. 유예 시간이 지난
 	 * 뒤에 회전된 토큰이 들어오면 탈취로 보고 세션을 지운다.
 	 *
-	 * @return 새 리프레시 토큰. 형식이 틀렸거나, 세션이 없거나, 재사용이 감지되면 빈 값
+	 * @return 새 리프레시 토큰. 유효 기간은 최대 수명까지 남은 시간을 넘지 않는다. 형식이 틀렸거나, 세션이 없거나,
+	 *         최대 수명이 지났거나, 재사용이 감지되면 빈 값
 	 */
 	public Optional<RefreshToken> rotate(String refreshToken) {
 		Optional<ParsedToken> parsed = parse(refreshToken);
@@ -97,9 +122,13 @@ public class DeviceSessionService {
 		String secret = randomBase64(SECRET_BYTES);
 		Instant issuedAt = Instant.now(this.clock);
 		Rotation rotation = this.store.rotate(sessionId, parsed.get().secretHash(), hash(secret), issuedAt,
-				this.reuseGrace, this.ttl);
+				this.reuseGrace, this.ttl, this.maxLifetime);
 		if (rotation.outcome() == Outcome.REUSED) {
 			log.warn("Refresh token reuse detected, session revoked: memberId={}, sessionId={}", rotation.memberId(),
+					sessionId);
+		}
+		else if (rotation.outcome() == Outcome.EXPIRED) {
+			log.info("Session reached its maximum lifetime: memberId={}, sessionId={}", rotation.memberId(),
 					sessionId);
 		}
 		else if (rotation.outcome() == Outcome.GRACE) {
@@ -109,7 +138,8 @@ public class DeviceSessionService {
 		if (!rotation.succeeded()) {
 			return Optional.empty();
 		}
-		return Optional.of(new RefreshToken(sessionId + "." + secret, sessionId, issuedAt, issuedAt.plus(this.ttl)));
+		return Optional.of(new RefreshToken(sessionId + "." + secret, sessionId, issuedAt,
+				issuedAt.plus(rotation.remaining())));
 	}
 
 	/**
@@ -125,6 +155,16 @@ public class DeviceSessionService {
 	/** 기기 세션을 지운다. 서명을 확인한 세션 JWT의 {@code sid}로만 호출한다. */
 	public void revokeSession(String sessionId) {
 		this.store.delete(sessionId);
+	}
+
+	/**
+	 * 회원의 모든 기기 세션을 지운다. 탈퇴처럼 회원의 로그인 상태를 모두 끝내야 할 때 쓴다. 지운 세션의 세션 JWT도
+	 * 즉시 거부된다.
+	 *
+	 * @return 지운 세션 수
+	 */
+	public int revokeAllSessions(long memberId) {
+		return this.store.deleteAll(memberId);
 	}
 
 	private String randomBase64(int byteCount) {

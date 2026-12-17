@@ -11,6 +11,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.QueryTimeoutException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
@@ -24,6 +25,8 @@ import com.soragae.jipge.domain.member.dto.LoginMember;
 import com.soragae.jipge.domain.member.entity.MemberRole;
 import com.soragae.jipge.domain.member.entity.MemberStatus;
 import com.soragae.jipge.global.config.FrontendProperties;
+
+import jakarta.servlet.http.Cookie;
 
 /**
  * {@link OAuth2LoginSuccessHandler}가 인증 쿠키 발급을 요청하고, 회원의 가입 단계와 돌아갈 경로에 맞는 화면으로 보내고,
@@ -69,13 +72,39 @@ class OAuth2LoginSuccessHandlerTest {
 	}
 
 	@Test
-	void 약관_동의_전_회원은_돌아갈_경로와_관계없이_동의_화면으로_보낸다() throws Exception {
+	void 예상하지_못한_오류도_로그인_실패로_알린다() throws Exception {
 		// given
-		MockHttpServletRequest request = callbackRequest("/chat/c_01");
+		willThrow(new IllegalStateException("unexpected")).given(authSessionService)
+			.start(any(), any(), any(Long.class), any(), any());
+		MockHttpServletResponse response = new MockHttpServletResponse();
+
+		// when
+		handler.onAuthenticationSuccess(callbackRequest("/chat/c_01"), response, authentication(MemberStatus.ACTIVE));
+
+		// then: JSON 500 대신 로그인 화면으로 보낸다
+		assertThat(response.getRedirectedUrl()).isEqualTo("/login?error=OAUTH_FAILED");
+	}
+
+	@Test
+	void 약관_동의_전_회원은_동의_화면으로_보내며_돌아갈_경로를_넘긴다() throws Exception {
+		// given
+		MockHttpServletRequest request = callbackRequest("/chat/c_01?tab=2");
 		MockHttpServletResponse response = new MockHttpServletResponse();
 
 		// when
 		handler.onAuthenticationSuccess(request, response, authentication(MemberStatus.PENDING));
+
+		// then: 동의를 마친 뒤 로그인 전에 보던 화면으로 돌아갈 수 있다
+		assertThat(response.getRedirectedUrl()).isEqualTo("/consent?returnTo=%2Fchat%2Fc_01%3Ftab%3D2");
+	}
+
+	@Test
+	void 돌아갈_경로가_메인이면_동의_화면에_넘기지_않는다() throws Exception {
+		// given
+		MockHttpServletResponse response = new MockHttpServletResponse();
+
+		// when
+		handler.onAuthenticationSuccess(new MockHttpServletRequest(), response, authentication(MemberStatus.PENDING));
 
 		// then
 		assertThat(response.getRedirectedUrl()).isEqualTo(OAuth2LoginSuccessHandler.CONSENT_PATH);
@@ -122,6 +151,21 @@ class OAuth2LoginSuccessHandlerTest {
 	}
 
 	@Test
+	void 브라우저에_남은_로그인_세션_쿠키를_지운다() throws Exception {
+		// given
+		MockHttpServletRequest request = callbackRequest("/chat/c_01");
+		request.setCookies(new Cookie("JSESSIONID", "login-session"));
+		MockHttpServletResponse response = new MockHttpServletResponse();
+
+		// when
+		handler.onAuthenticationSuccess(request, response, authentication(MemberStatus.ACTIVE));
+
+		// then
+		assertThat(response.getHeaders(HttpHeaders.SET_COOKIE))
+			.anySatisfy((cookie) -> assertThat(cookie).startsWith("JSESSIONID=;").contains("Max-Age=0"));
+	}
+
+	@Test
 	void 프론트엔드_주소가_있으면_전체_주소로_보낸다() throws Exception {
 		// given: 로컬 개발처럼 프론트엔드가 다른 포트에서 실행된다
 		OAuth2LoginSuccessHandler localHandler = new OAuth2LoginSuccessHandler(authSessionService,
@@ -133,7 +177,7 @@ class OAuth2LoginSuccessHandlerTest {
 				authentication(MemberStatus.PENDING));
 
 		// then
-		assertThat(response.getRedirectedUrl()).isEqualTo("http://localhost:5173/consent");
+		assertThat(response.getRedirectedUrl()).isEqualTo("http://localhost:5173/consent?returnTo=%2Fchat%2Fc_01");
 	}
 
 	private static MockHttpServletRequest callbackRequest(String returnTo) {

@@ -90,6 +90,8 @@ class OAuth2LoginFlowTest {
 		MvcResult started = mockMvc.perform(get(START_URI)).andReturn();
 		MockHttpSession session = (MockHttpSession) started.getRequest().getSession(false);
 		String state = param(locationOf(started), "state");
+		// 로그인 세션은 5분만 유지한다(기본 30분이면 시작 URL 반복 호출로 메모리에 쌓인다)
+		assertThat(session.getMaxInactiveInterval()).isEqualTo(300);
 
 		// when: 구글이 동의 거부를 콜백으로 알린다
 		mockMvc.perform(get(CALLBACK_URI).session(session).param("error", "access_denied").param("state", state))

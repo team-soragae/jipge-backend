@@ -22,6 +22,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.JwtTypeValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.stereotype.Service;
@@ -34,13 +35,16 @@ import com.soragae.jipge.domain.member.entity.MemberStatus;
  * 세션 JWT를 발급하고 검증한다(API 명세 "회원 인증", D-08).
  *
  * <pre>
- * 헤더:   { "alg": "RS256", "typ": "JWT", "kid": 공개키 지문 }
+ * 헤더:   { "alg": "RS256", "typ": "session+jwt", "kid": 공개키 지문 }
  * 클레임: { "iss", "aud", "sub": 회원 ID, "iat", "exp": 발급 + 30분, "jti": UUID, "sid": 기기 세션 ID,
  *          "role": USER|ADMIN, "status": PENDING|ACTIVE }
  * </pre>
  *
  * <p>FastAPI는 JWK Set({@code GET /internal/v1/jwks})으로 서명을 확인하고 같은 규칙({@code iss}, {@code aud},
  * {@code exp}, 기기 세션 존재 여부)으로 검증한다. 클레임 이름이나 값을 바꿀 때는 AI 담당과 함께 바꾼다.
+ *
+ * <p>{@code typ}은 세션 JWT 전용 값이다(RFC 8725 명시적 타입 지정). 같은 키로 서명하는 다른 토큰(턴·실행 토큰 등)은
+ * 다른 {@code typ}을 써야 하며, 그래야 다른 용도의 토큰이 세션 JWT로 통과하지 않는다.
  *
  * <p>JWT는 서명만으로는 만료 전까지 유효하므로, 검증할 때마다 {@code sid}의 기기 세션이 남아 있는지 확인한다.
  * 로그아웃하거나 재사용이 감지되어 세션을 지우면 그 세션의 JWT는 즉시 거부된다.
@@ -53,6 +57,9 @@ public class SessionTokenService {
 
 	/** 가입 단계 클레임 이름. */
 	public static final String STATUS_CLAIM = "status";
+
+	/** 세션 JWT의 {@code typ} 헤더 값. FastAPI도 같은 값으로 검증한다. */
+	public static final String TOKEN_TYPE = "session+jwt";
 
 	/** 기기 세션 ID 클레임 이름. */
 	public static final String SESSION_ID_CLAIM = "sid";
@@ -93,8 +100,13 @@ public class SessionTokenService {
 			boolean checkExpiry) {
 		NimbusJwtDecoder decoder = NimbusJwtDecoder.withPublicKey(signingKey.publicKey())
 			.signatureAlgorithm(SignatureAlgorithm.RS256)
+			// Nimbus 기본 검사는 typ이 없거나 JWT일 때만 받으므로 끄고, 아래 JwtTypeValidator로 세션 JWT만 받는다.
+			.validateType(false)
 			.build();
+		JwtTypeValidator typeValidator = new JwtTypeValidator(TOKEN_TYPE);
+		typeValidator.setAllowEmpty(false);
 		List<OAuth2TokenValidator<Jwt>> validators = new ArrayList<>();
+		validators.add(typeValidator);
 		if (checkExpiry) {
 			// 같은 서버가 발급·검증하므로 시계 오차를 두지 않는다.
 			JwtTimestampValidator timestampValidator = new JwtTimestampValidator(Duration.ZERO);
@@ -128,7 +140,10 @@ public class SessionTokenService {
 			.claim(ROLE_CLAIM, role.name())
 			.claim(STATUS_CLAIM, status.name())
 			.build();
-		JwsHeader header = JwsHeader.with(SignatureAlgorithm.RS256).type("JWT").keyId(this.signingKey.keyId()).build();
+		JwsHeader header = JwsHeader.with(SignatureAlgorithm.RS256)
+			.type(TOKEN_TYPE)
+			.keyId(this.signingKey.keyId())
+			.build();
 		Jwt jwt = this.encoder.encode(JwtEncoderParameters.from(header, claims));
 		return new SessionToken(jwt.getTokenValue(), tokenId, issuedAt, expiresAt);
 	}

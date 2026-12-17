@@ -2,6 +2,7 @@ package com.soragae.jipge.domain.auth.token;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -16,6 +17,8 @@ import java.util.Optional;
  *       탈취로 보고 세션을 지운다.</li>
  * </ul>
  *
+ * <p>회원별 세션 목록도 둔다. 회원당 세션 수를 제한하고, 탈퇴처럼 회원의 모든 세션을 지워야 할 때 쓴다.
+ *
  * <p>토큰 원문은 저장하지 않고 해시만 저장한다. 저장소가 유출되어도 해시로는 재발급을 받을 수 없다. 한 세션의 상태는
  * 키 하나에 모아, 회전·폐기를 한 번에(원자적으로) 처리한다.
  */
@@ -23,6 +26,22 @@ public interface DeviceSessionStore extends ActiveSessions {
 
 	/** 새 기기 세션을 만든다. */
 	void create(String sessionId, long memberId, String tokenHash, Instant createdAt, Duration ttl);
+
+	/**
+	 * 새 세션을 회원별 세션 목록에 넣고, 살아 있는 세션이 {@code maxSessions}개를 넘으면 가장 오래된 세션부터 지운다.
+	 * 이미 만료·삭제된 세션은 목록에서 함께 정리한다.
+	 *
+	 * @param listTtl 회원별 세션 목록의 보관 기간. 세션 최대 수명을 준다(새로 로그인할 때마다 연장).
+	 * @return 상한을 넘어 지운 세션 ID(오래된 순)
+	 */
+	List<String> register(long memberId, String sessionId, Instant createdAt, int maxSessions, Duration listTtl);
+
+	/**
+	 * 회원의 모든 기기 세션을 지운다(탈퇴, 전체 로그아웃).
+	 *
+	 * @return 지운 세션 수
+	 */
+	int deleteAll(long memberId);
 
 	/**
 	 * 토큰이 이 세션의 현재·대체·직전 토큰 중 하나이면 세션 주인을 돌려준다. 상태를 바꾸지 않는다(회전 전 회원 확인용).
@@ -38,10 +57,11 @@ public interface DeviceSessionStore extends ActiveSessions {
 	 * @param newHash 새로 발급할 토큰의 해시
 	 * @param now 현재 시각. 직전 토큰의 유예 시간을 판단한다.
 	 * @param reuseGrace 회전된 토큰을 한 번 더 받아 주는 시간
-	 * @param ttl 세션 유효 기간. 회전할 때마다 새로 시작한다.
+	 * @param ttl 세션 유효 기간. 회전할 때마다 새로 시작하되 최대 수명을 넘지 않는다.
+	 * @param maxLifetime 세션 최대 수명. 로그인 시각부터 이 기간이 지났으면 세션을 지운다.
 	 */
 	Rotation rotate(String sessionId, String presentedHash, String newHash, Instant now, Duration reuseGrace,
-			Duration ttl);
+			Duration ttl, Duration maxLifetime);
 
 	/**
 	 * 토큰이 이 세션의 것이면 세션을 지운다. 남의 세션 ID만 알아서는 지울 수 없다.
@@ -58,10 +78,11 @@ public interface DeviceSessionStore extends ActiveSessions {
 	 *
 	 * @param outcome 결과 종류
 	 * @param memberId 세션 주인. {@link Outcome#INVALID}이면 0이다.
+	 * @param remaining 회전 후 세션의 남은 유효 기간. 새 토큰과 쿠키의 유효 기간이 된다. 실패하면 0이다.
 	 */
-	record Rotation(Outcome outcome, long memberId) {
+	record Rotation(Outcome outcome, long memberId, Duration remaining) {
 
-		static final Rotation INVALID = new Rotation(Outcome.INVALID, 0L);
+		static final Rotation INVALID = new Rotation(Outcome.INVALID, 0L, Duration.ZERO);
 
 		/** 새 토큰을 발급해도 되는지. */
 		public boolean succeeded() {
@@ -81,6 +102,9 @@ public interface DeviceSessionStore extends ActiveSessions {
 
 		/** 유예 시간이 지난 직전 토큰이 들어왔다. 탈취로 보고 세션을 지웠다. */
 		REUSED,
+
+		/** 세션 최대 수명이 지났다. 세션을 지웠다. */
+		EXPIRED,
 
 		/** 세션이 없거나 이 세션의 토큰이 아니다. */
 		INVALID

@@ -8,10 +8,17 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 
+import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.soragae.jipge.domain.member.entity.MemberRole;
 import com.soragae.jipge.domain.member.entity.MemberStatus;
@@ -40,6 +47,7 @@ class SessionTokenServiceTest {
 		SignedJWT jwt = SignedJWT.parse(token.value());
 		assertThat(jwt.getHeader().getAlgorithm().getName()).isEqualTo("RS256");
 		assertThat(jwt.getHeader().getKeyID()).isEqualTo(KEY.keyId());
+		assertThat(jwt.getHeader().getType().getType()).isEqualTo("session+jwt");
 		assertThat(jwt.getJWTClaimsSet().getSubject()).isEqualTo("7");
 		assertThat(jwt.getJWTClaimsSet().getIssuer()).isEqualTo("jipge-backend");
 		assertThat(jwt.getJWTClaimsSet().getAudience()).containsExactly("jipge");
@@ -110,6 +118,33 @@ class SessionTokenServiceTest {
 	}
 
 	@Test
+	void 같은_키로_서명했어도_세션_JWT_타입이_아니면_거부한다() {
+		// given: 턴 토큰처럼 다른 용도의 토큰이 같은 키, 같은 클레임으로 서명되었다
+		JwtClaimsSet claims = JwtClaimsSet.builder()
+			.issuer("jipge-backend")
+			.audience(List.of("jipge"))
+			.subject("7")
+			.issuedAt(NOW)
+			.expiresAt(NOW.plusSeconds(600))
+			.id("other-token")
+			.claim("sid", SESSION_ID)
+			.claim("role", "USER")
+			.claim("status", "ACTIVE")
+			.build();
+		NimbusJwtEncoder encoder = new NimbusJwtEncoder(new ImmutableJWKSet<>(KEY.privateJwkSet()));
+		String plainJwt = encoder.encode(JwtEncoderParameters.from(
+				JwsHeader.with(SignatureAlgorithm.RS256).type("JWT").keyId(KEY.keyId()).build(), claims))
+			.getTokenValue();
+		String turnToken = encoder.encode(JwtEncoderParameters.from(
+				JwsHeader.with(SignatureAlgorithm.RS256).type("turn+jwt").keyId(KEY.keyId()).build(), claims))
+			.getTokenValue();
+
+		// when, then
+		assertThat(service.verify(plainJwt)).isEmpty();
+		assertThat(service.verify(turnToken)).isEmpty();
+	}
+
+	@Test
 	void 기기_세션이_지워진_토큰은_거부한다() {
 		// given
 		SessionToken token = service.issue(7L, MemberRole.USER, MemberStatus.ACTIVE, SESSION_ID);
@@ -137,7 +172,7 @@ class SessionTokenServiceTest {
 	private SessionTokenService service(SessionSigningKey key, String issuer, String audience, Instant now) {
 		AuthProperties properties = new AuthProperties(
 				new AuthProperties.Jwt(null, true, issuer, audience, Duration.ofMinutes(30)),
-				new AuthProperties.Refresh(Duration.ofDays(14), Duration.ofSeconds(10)),
+				new AuthProperties.Refresh(Duration.ofDays(14), Duration.ofSeconds(10), Duration.ofDays(30), 5),
 				new AuthProperties.Cookie(true));
 		return new SessionTokenService(key, activeSessions::contains, properties, Clock.fixed(now, ZoneOffset.UTC));
 	}
