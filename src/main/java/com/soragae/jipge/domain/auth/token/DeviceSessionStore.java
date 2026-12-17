@@ -14,9 +14,14 @@ import java.util.Optional;
  *   <li>현재 토큰({@code current}): 지금 쓸 수 있는 토큰</li>
  *   <li>대체 토큰({@code alternates}): 유예 시간 안에 직전 토큰으로 재발급해 준 토큰(최근 몇 개). 현재 토큰과 똑같이 쓸
  *       수 있다. 응답 유실이나 동시 재발급으로 어느 응답이 브라우저에 남든 다음 재발급을 할 수 있게 한다.</li>
- *   <li>직전 토큰({@code previous}): 바로 전에 회전된 토큰. 유예 시간 안이면 한 번 더 받아 주고, 지나서 들어오면
- *       탈취로 보고 세션을 지운다.</li>
+ *   <li>직전 토큰({@code previous}): 바로 전 회전 때 쓸 수 있던 토큰들(그때의 현재·대체 토큰). 유예 시간 안이면 한
+ *       번 더 받아 주고, 지나서 들어오면 탈취로 보고 세션을 지운다. 회전과 동시에 다른 탭이 대체 토큰으로 재발급해도
+ *       유예 시간 안이면 받아 준다.</li>
  * </ul>
+ *
+ * <p>세션은 있는데 위 어디에도 없는 토큰은 이 세션에서 예전에 회전된 토큰이다. 세션 ID는 추측할 수 없으므로(128비트),
+ * 탈취한 토큰을 공격자가 여러 번 회전한 뒤 원래 사용자가 옛 토큰을 보낸 경우가 여기에 해당한다. 이때도 탈취로 보고
+ * 세션을 지운다. 그렇지 않으면 원래 사용자만 로그아웃되고 공격자는 최대 수명까지 세션을 계속 쓴다.
  *
  * <p>유예 시간과 최대 수명은 저장소의 시계로 판단한다. 서버가 여러 대여도 시계 차이로 판단이 어긋나지 않는다.
  *
@@ -60,11 +65,12 @@ public interface DeviceSessionStore extends ActiveSessions {
 	int deleteAll(long memberId);
 
 	/**
-	 * 토큰이 이 세션의 현재·대체·직전 토큰 중 하나이면 세션 주인을 돌려준다. 상태를 바꾸지 않는다(회전 전 회원 확인용).
+	 * 토큰이 이 세션의 현재·대체·직전 토큰 중 하나이면 세션 주인을 돌려준다(회전 전 회원 확인용). 이때는 상태를 바꾸지
+	 * 않는다. 세션은 있는데 어느 토큰과도 맞지 않으면 예전에 회전된 토큰이므로 세션을 지운다.
 	 *
-	 * @return 세션이 있고 토큰이 일치하면 회원 ID, 아니면 빈 값
+	 * @return 확인 결과. 세션이 없으면 {@link Ownership#NONE}
 	 */
-	Optional<Long> findOwner(String sessionId, String tokenHash);
+	Ownership findOwner(String sessionId, String tokenHash);
 
 	/**
 	 * 리프레시 토큰을 회전한다. 확인과 변경은 한 번에 처리해 동시 요청 사이에 빈틈이 없다.
@@ -87,6 +93,32 @@ public interface DeviceSessionStore extends ActiveSessions {
 
 	/** 세션을 지운다. 서명을 확인한 세션 JWT의 {@code sid}로만 호출한다. 없는 세션이어도 오류 없이 끝난다. */
 	void delete(String sessionId);
+
+	/**
+	 * 토큰 주인 확인 결과.
+	 *
+	 * @param status 결과 종류
+	 * @param memberId 세션 주인. {@link OwnershipStatus#NONE}이면 0이다.
+	 */
+	record Ownership(OwnershipStatus status, long memberId) {
+
+		static final Ownership NONE = new Ownership(OwnershipStatus.NONE, 0L);
+
+	}
+
+	/** 토큰 주인 확인 결과 종류. */
+	enum OwnershipStatus {
+
+		/** 세션의 토큰이다. */
+		OWNED,
+
+		/** 세션은 있지만 예전에 회전된 토큰이다. 탈취로 보고 세션을 지웠다. */
+		REUSED,
+
+		/** 세션이 없다(만료, 로그아웃, 형식만 맞는 토큰). */
+		NONE
+
+	}
 
 	/**
 	 * 회전 결과.
@@ -115,13 +147,13 @@ public interface DeviceSessionStore extends ActiveSessions {
 		/** 유예 시간 안에 직전 토큰이 다시 들어와 대체 토큰을 발급했다(응답 유실, 동시 재발급). */
 		GRACE,
 
-		/** 유예 시간이 지난 직전 토큰이 들어왔다. 탈취로 보고 세션을 지웠다. */
+		/** 유예 시간이 지난 직전 토큰이나 예전에 회전된 토큰이 들어왔다. 탈취로 보고 세션을 지웠다. */
 		REUSED,
 
 		/** 세션 최대 수명이 지났거나 세션 정보가 손상되었다. 세션을 지웠다. */
 		EXPIRED,
 
-		/** 세션이 없거나 이 세션의 토큰이 아니다. */
+		/** 세션이 없다. */
 		INVALID
 
 	}

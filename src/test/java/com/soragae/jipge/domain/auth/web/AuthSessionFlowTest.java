@@ -145,6 +145,23 @@ class AuthSessionFlowTest {
 	}
 
 	@Test
+	void 훔친_토큰이_두_번_넘게_회전된_뒤_원래_사용자가_옛_토큰을_보내면_세션을_지운다() throws Exception {
+		// given: 공격자가 원래 토큰으로 두 번 재발급했다
+		long memberId = createMember();
+		Cookie stolen = startSession(memberId).getCookie(REFRESH_COOKIE);
+		Cookie attacker = refreshCookieOf(refresh(post("/api/v1/auth/refresh").cookie(stolen)));
+		attacker = refreshCookieOf(refresh(post("/api/v1/auth/refresh").cookie(attacker)));
+
+		// when: 원래 사용자가 가진 옛 토큰으로 재발급한다
+		refresh(post("/api/v1/auth/refresh").cookie(stolen)).andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("SESSION_EXPIRED"));
+
+		// then: 공격자의 토큰도 더 쓸 수 없다
+		assertThat(deviceSessionStore.isActive(sessionIdOf(stolen))).isFalse();
+		refresh(post("/api/v1/auth/refresh").cookie(attacker)).andExpect(status().isUnauthorized());
+	}
+
+	@Test
 	void 리프레시_쿠키가_없거나_유효하지_않으면_세션_만료로_응답하고_쿠키를_지운다() throws Exception {
 		// when
 		MvcResult missing = refresh(post("/api/v1/auth/refresh"))
@@ -279,6 +296,11 @@ class AuthSessionFlowTest {
 	/** 재발급 요청을 보낸다. 재발급은 기존 기기 세션 안에서만 일어나므로 정리할 세션이 늘지 않는다. */
 	private ResultActions refresh(MockHttpServletRequestBuilder request) throws Exception {
 		return mockMvc.perform(request);
+	}
+
+	private static Cookie refreshCookieOf(ResultActions result) throws Exception {
+		return Objects.requireNonNull(
+				result.andExpect(status().isNoContent()).andReturn().getResponse().getCookie(REFRESH_COOKIE));
 	}
 
 	private long createMember() {

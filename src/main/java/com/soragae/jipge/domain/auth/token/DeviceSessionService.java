@@ -18,6 +18,8 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
 import com.soragae.jipge.domain.auth.token.DeviceSessionStore.Outcome;
+import com.soragae.jipge.domain.auth.token.DeviceSessionStore.Ownership;
+import com.soragae.jipge.domain.auth.token.DeviceSessionStore.OwnershipStatus;
 import com.soragae.jipge.domain.auth.token.DeviceSessionStore.Rotation;
 
 /**
@@ -29,6 +31,8 @@ import com.soragae.jipge.domain.auth.token.DeviceSessionStore.Rotation;
  *       있어야만 유효하고, 세션을 지우면 즉시 쓸 수 없다.</li>
  *   <li>한 번 쓰면 새 토큰으로 바뀐다(회전). 유효 기간(14일)은 회전할 때마다 새로 시작하지만, 로그인한 시각부터 최대
  *       수명(30일)을 넘지 않는다.</li>
+ *   <li>회전된 토큰이 유예 시간 뒤에 다시 오면 탈취로 보고 세션을 지운다. 바로 전 토큰뿐 아니라 그 이전에 회전된
+ *       토큰도 마찬가지다.</li>
  *   <li>회원당 기기 세션은 정해진 수(5개)까지만 유지한다. 넘으면 가장 오래 쓰지 않은 세션을 지운다. 쿠키를 지워 버려진
  *       세션이 실제로 쓰는 기기의 세션보다 먼저 정리된다.</li>
  *   <li>저장소에는 비밀값 대신 SHA-256 해시를 저장한다.</li>
@@ -96,13 +100,26 @@ public class DeviceSessionService {
 	}
 
 	/**
-	 * 리프레시 토큰의 세션 주인을 확인한다. 세션을 바꾸지 않으므로, 회전하기 전에 회원이 아직 있는지 확인하는 데 쓴다.
+	 * 리프레시 토큰의 세션 주인을 확인한다. 회전하기 전에 회원이 아직 있는지 확인하는 데 쓴다.
+	 *
+	 * <p>세션은 있는데 이 세션에서 예전에 회전된 토큰이면 탈취로 보고 세션을 지운다. 공격자가 훔친 토큰을 여러 번
+	 * 회전한 뒤 원래 사용자가 옛 토큰을 보내는 경우다.
 	 *
 	 * @return 유효한 형식이고 세션의 토큰과 일치하면 세션 ID와 회원 ID, 아니면 빈 값
 	 */
 	public Optional<SessionOwner> findOwner(String refreshToken) {
-		return parse(refreshToken).flatMap((parsed) -> this.store.findOwner(parsed.sessionId(), parsed.secretHash())
-			.map((memberId) -> new SessionOwner(parsed.sessionId(), memberId)));
+		Optional<ParsedToken> parsed = parse(refreshToken);
+		if (parsed.isEmpty()) {
+			return Optional.empty();
+		}
+		String sessionId = parsed.get().sessionId();
+		Ownership ownership = this.store.findOwner(sessionId, parsed.get().secretHash());
+		if (ownership.status() == OwnershipStatus.REUSED) {
+			log.warn("Stale refresh token reuse detected, session revoked: memberId={}, sessionId={}",
+					ownership.memberId(), sessionId);
+		}
+		return (ownership.status() == OwnershipStatus.OWNED)
+				? Optional.of(new SessionOwner(sessionId, ownership.memberId())) : Optional.empty();
 	}
 
 	/**

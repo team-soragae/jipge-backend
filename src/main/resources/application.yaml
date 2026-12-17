@@ -60,6 +60,15 @@ jipge:
     cookie:
       # __Host-·__Secure- 접두어와 Secure 속성. HTTPS에서만 저장되므로 로컬 HTTP에서는 끈다.
       secure: true
+management:
+  endpoint:
+    health:
+      probes:
+        # 컨테이너 생존 확인(liveness)은 /actuator/health/liveness, 트래픽 투입 확인(readiness)은
+        # /actuator/health/readiness를 쓴다. 둘 다 DB·Valkey 상태를 보지 않는다.
+        # /actuator/health는 DB·Valkey 중 하나만 멈춰도 503(DOWN)이 되므로, 이것으로 생존을 확인하면 저장소 장애 때
+        # 서버가 계속 재시작된다. 저장소 장애는 API가 503 UPSTREAM_UNAVAILABLE로 알리고 회복되면 그대로 이어진다.
+        enabled: true
 springdoc:
   # API가 참조하지 않는 스키마(오류 응답 형식)도 문서에 남긴다. (OpenApiConfig 참고)
   remove-broken-reference-definitions: false

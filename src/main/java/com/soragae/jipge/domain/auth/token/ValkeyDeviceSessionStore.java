@@ -3,7 +3,6 @@ package com.soragae.jipge.domain.auth.token;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -20,7 +19,7 @@ import org.springframework.stereotype.Component;
  *   member        회원 ID
  *   current       현재 리프레시 토큰 해시
  *   alternates    대체 리프레시 토큰 해시(쉼표로 구분, 최근 {@value #MAX_ALTERNATES}개, 없을 수 있음)
- *   previous      직전 리프레시 토큰 해시(없을 수 있음)
+ *   previous      직전 회전 때 쓸 수 있던 토큰 해시(쉼표로 구분, 그때의 현재·대체 토큰, 없을 수 있음)
  *   previousUntil 직전 토큰 유예 종료 시각(epoch ms)
  *   createdAt     로그인 시각(epoch ms)
  *
@@ -47,13 +46,7 @@ public class ValkeyDeviceSessionStore implements DeviceSessionStore {
 	/** 유예 시간 안에 발급한 대체 토큰을 몇 개까지 기억할지. 동시 재발급 요청 수보다 넉넉하게 둔다. */
 	static final int MAX_ALTERNATES = 3;
 
-	private static final String MEMBER = "member";
-
-	private static final String CURRENT = "current";
-
-	private static final String ALTERNATES = "alternates";
-
-	private static final String PREVIOUS = "previous";
+	private static final String OWNED = "OWNED";
 
 	/** Valkey 시계로 현재 시각(epoch ms)을 구하는 스크립트 조각. */
 	private static final String NOW = """
@@ -76,12 +69,30 @@ public class ValkeyDeviceSessionStore implements DeviceSessionStore {
 			""", Long.class);
 
 	/**
+	 * ARGV: 보낸 토큰 해시. 세션이 없으면 nil, 현재·대체·직전 토큰이면 {@code OWNED:회원ID}, 그 밖의 토큰(예전에 회전된
+	 * 토큰)이면 세션을 지우고 {@code REUSED:회원ID}.
+	 */
+	private static final RedisScript<String> FIND_OWNER_SCRIPT = RedisScript.of(CONTAINS + """
+			local s = redis.call('HMGET', KEYS[1], 'member', 'current', 'alternates', 'previous')
+			if not s[1] then
+			  return false
+			end
+			if ARGV[1] == s[2] or contains(s[3], ARGV[1]) or contains(s[4], ARGV[1]) then
+			  return 'OWNED:' .. s[1]
+			end
+			redis.call('DEL', KEYS[1])
+			return 'REUSED:' .. s[1]
+			""", String.class);
+
+	/**
 	 * ARGV: 보낸 토큰 해시, 새 토큰 해시, 유예 시간(ms), 세션 TTL(ms), 최대 수명(ms), 대체 토큰 최대 개수.
 	 *
 	 * <ul>
-	 *   <li>이 세션의 토큰이 아님: nil</li>
+	 *   <li>세션이 없음: nil</li>
+	 *   <li>현재·대체·직전 토큰이 아님(예전에 회전된 토큰): 세션 삭제 → {@code REUSED:회원ID:0}</li>
 	 *   <li>최대 수명이 지났거나 로그인 시각이 없는(손상된) 세션: 세션 삭제 → {@code EXPIRED:회원ID:0}</li>
-	 *   <li>현재·대체 토큰: 직전 = 보낸 토큰, 현재 = 새 토큰, 대체 삭제 → {@code ROTATED:회원ID:남은 TTL(ms)}</li>
+	 *   <li>현재·대체 토큰: 직전 = 지금까지의 현재·대체 토큰, 현재 = 새 토큰, 대체 삭제 →
+	 *       {@code ROTATED:회원ID:남은 TTL(ms)}. 다른 탭이 같은 순간 대체 토큰으로 재발급해도 유예 시간 안이면 받아 준다.</li>
 	 *   <li>유예 시간 안의 직전 토큰: 대체 목록에 새 토큰 추가(최근 N개). 현재 토큰도 그대로 둬, 어느 응답이 브라우저에
 	 *       남든 쓸 수 있다 → {@code GRACE:회원ID:남은 TTL(ms)}</li>
 	 *   <li>유예 시간이 지난 직전 토큰: 세션 삭제 → {@code REUSED:회원ID:0}</li>
@@ -98,8 +109,9 @@ public class ValkeyDeviceSessionStore implements DeviceSessionStore {
 			end
 			local presented = ARGV[1]
 			local isActive = presented == s[2] or contains(s[3], presented)
-			if not isActive and presented ~= s[4] then
-			  return false
+			if not isActive and not contains(s[4], presented) then
+			  redis.call('DEL', KEYS[1])
+			  return 'REUSED:' .. member .. ':0'
 			end
 			local createdAt = tonumber(s[6])
 			local remaining = createdAt and (createdAt + tonumber(ARGV[5]) - now) or 0
@@ -109,7 +121,11 @@ public class ValkeyDeviceSessionStore implements DeviceSessionStore {
 			end
 			local ttl = math.min(tonumber(ARGV[4]), remaining)
 			if isActive then
-			  redis.call('HSET', KEYS[1], 'current', ARGV[2], 'previous', presented,
+			  local previous = s[2]
+			  if s[3] and s[3] ~= '' then
+			    previous = previous .. ',' .. s[3]
+			  end
+			  redis.call('HSET', KEYS[1], 'current', ARGV[2], 'previous', previous,
 			    'previousUntil', string.format('%.0f', now + tonumber(ARGV[3])))
 			  redis.call('HDEL', KEYS[1], 'alternates')
 			  redis.call('PEXPIRE', KEYS[1], string.format('%.0f', ttl))
@@ -141,7 +157,7 @@ public class ValkeyDeviceSessionStore implements DeviceSessionStore {
 			if not s[1] then
 			  return false
 			end
-			if ARGV[1] == s[2] or contains(s[3], ARGV[1]) or ARGV[1] == s[4] then
+			if ARGV[1] == s[2] or contains(s[3], ARGV[1]) or contains(s[4], ARGV[1]) then
 			  redis.call('DEL', KEYS[1])
 			  return s[1]
 			end
@@ -207,17 +223,14 @@ public class ValkeyDeviceSessionStore implements DeviceSessionStore {
 	}
 
 	@Override
-	public Optional<Long> findOwner(String sessionId, String tokenHash) {
-		List<Object> values = this.redisTemplate.opsForHash()
-			.multiGet(key(sessionId), List.of(MEMBER, CURRENT, ALTERNATES, PREVIOUS));
-		Object member = values.get(0);
-		if (member == null) {
-			return Optional.empty();
+	public Ownership findOwner(String sessionId, String tokenHash) {
+		String result = this.redisTemplate.execute(FIND_OWNER_SCRIPT, List.of(key(sessionId)), tokenHash);
+		if (result == null) {
+			return Ownership.NONE;
 		}
-		Object alternates = values.get(2);
-		boolean matches = tokenHash.equals(values.get(1)) || tokenHash.equals(values.get(3))
-				|| (alternates != null && Arrays.asList(alternates.toString().split(",")).contains(tokenHash));
-		return matches ? Optional.of(Long.parseLong(member.toString())) : Optional.empty();
+		String[] parts = result.split(":");
+		OwnershipStatus status = OWNED.equals(parts[0]) ? OwnershipStatus.OWNED : OwnershipStatus.REUSED;
+		return new Ownership(status, Long.parseLong(parts[1]));
 	}
 
 	@Override

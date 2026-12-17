@@ -23,6 +23,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -296,11 +297,13 @@ class GlobalExceptionHandlerTest {
 		// when
 		ResultActions refused = mockMvc.perform(get(BASE + "/store-down").header(RequestIds.HEADER, REQUEST_ID));
 		ResultActions timeout = mockMvc.perform(get(BASE + "/store-timeout").header(RequestIds.HEADER, REQUEST_ID));
+		ResultActions dbDown = mockMvc.perform(get(BASE + "/db-down").header(RequestIds.HEADER, REQUEST_ID));
 
 		// then
 		assertErrorResponse(refused, HttpStatus.SERVICE_UNAVAILABLE, "UPSTREAM_UNAVAILABLE")
 			.andExpect(jsonPath("$.retryable").value(true));
 		assertErrorResponse(timeout, HttpStatus.SERVICE_UNAVAILABLE, "UPSTREAM_UNAVAILABLE");
+		assertErrorResponse(dbDown, HttpStatus.SERVICE_UNAVAILABLE, "UPSTREAM_UNAVAILABLE");
 		assertThat(refused.andReturn().getResponse().getContentAsString()).doesNotContain(SECRET);
 	}
 
@@ -336,6 +339,12 @@ class GlobalExceptionHandlerTest {
 		@GetMapping(BASE + "/store-timeout")
 		String storeTimeout() {
 			throw new QueryTimeoutException(SECRET);
+		}
+
+		/** DB가 꺼져 트랜잭션을 시작할 때 연결을 얻지 못한 경우. */
+		@GetMapping(BASE + "/db-down")
+		String dbDown() {
+			throw new CannotCreateTransactionException(SECRET);
 		}
 
 		@PostMapping(BASE + "/body")

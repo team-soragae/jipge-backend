@@ -15,6 +15,8 @@ import org.springframework.boot.data.redis.test.autoconfigure.DataRedisTest;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 import com.soragae.jipge.domain.auth.token.DeviceSessionStore.Outcome;
+import com.soragae.jipge.domain.auth.token.DeviceSessionStore.Ownership;
+import com.soragae.jipge.domain.auth.token.DeviceSessionStore.OwnershipStatus;
 import com.soragae.jipge.domain.auth.token.DeviceSessionStore.Rotation;
 
 /**
@@ -63,8 +65,8 @@ class ValkeyDeviceSessionStoreTest {
 		assertThat(field(sessionId, "member")).isEqualTo("7");
 		assertThat(redisTemplate.getExpire(key(sessionId))).isBetween(TTL.toSeconds() - 5, TTL.toSeconds());
 		assertThat(store().isActive(sessionId)).isTrue();
-		assertThat(store().findOwner(sessionId, "h1")).contains(7L);
-		assertThat(store().findOwner(sessionId, "other")).isEmpty();
+		assertThat(store().findOwner(sessionId, "h1")).isEqualTo(owned(7L));
+		assertThat(store().findOwner(newSessionId(), "h1")).isEqualTo(Ownership.NONE);
 	}
 
 	@Test
@@ -96,9 +98,9 @@ class ValkeyDeviceSessionStoreTest {
 		// then: 세 응답(h2, h2b, h2c) 중 어느 것이 브라우저에 남아도 쓸 수 있다
 		assertThat(second).isEqualTo(new Rotation(Outcome.GRACE, 7L, TTL));
 		assertThat(third.outcome()).isEqualTo(Outcome.GRACE);
-		assertThat(store().findOwner(sessionId, "h2")).contains(7L);
-		assertThat(store().findOwner(sessionId, "h2b")).contains(7L);
-		assertThat(store().findOwner(sessionId, "h2c")).contains(7L);
+		assertThat(store().findOwner(sessionId, "h2")).isEqualTo(owned(7L));
+		assertThat(store().findOwner(sessionId, "h2b")).isEqualTo(owned(7L));
+		assertThat(store().findOwner(sessionId, "h2c")).isEqualTo(owned(7L));
 		assertThat(store().rotate(sessionId, "h2b", "h3", GRACE, TTL, MAX).outcome()).isEqualTo(Outcome.ROTATED);
 	}
 
@@ -114,9 +116,12 @@ class ValkeyDeviceSessionStoreTest {
 			store().rotate(sessionId, "h1", "alt" + i, GRACE, TTL, MAX);
 		}
 
-		// then: 가장 먼저 발급한 대체 토큰만 잊는다
-		assertThat(store().findOwner(sessionId, "alt1")).isEmpty();
-		assertThat(store().findOwner(sessionId, "alt" + (ValkeyDeviceSessionStore.MAX_ALTERNATES + 1))).contains(7L);
+		// then: 가장 먼저 발급한 대체 토큰만 잊는다. 잊은 토큰은 예전 토큰으로 보고 세션을 지운다
+		assertThat(store().findOwner(sessionId, "alt" + (ValkeyDeviceSessionStore.MAX_ALTERNATES + 1)))
+			.isEqualTo(owned(7L));
+		assertThat(store().findOwner(sessionId, "alt2")).isEqualTo(owned(7L));
+		assertThat(store().findOwner(sessionId, "alt1")).isEqualTo(new Ownership(OwnershipStatus.REUSED, 7L));
+		assertThat(store().isActive(sessionId)).isFalse();
 	}
 
 	@Test
@@ -137,15 +142,59 @@ class ValkeyDeviceSessionStoreTest {
 	}
 
 	@Test
-	void 세션이_없거나_모르는_토큰이면_회전하지_않는다() {
+	void 세션이_없으면_회전하지_않는다() {
+		assertThat(store().rotate(newSessionId(), "h1", "h2", GRACE, TTL, MAX)).isEqualTo(Rotation.INVALID);
+	}
+
+	@Test
+	void 두_번_넘게_회전된_옛_토큰은_재사용으로_보고_세션을_지운다() {
+		// given: 공격자가 훔친 h1을 h2, h3으로 두 번 회전했다
+		String sessionId = newSessionId();
+		store().create(sessionId, 7L, "h1", TTL);
+		store().rotate(sessionId, "h1", "h2", GRACE, TTL, MAX);
+		store().rotate(sessionId, "h2", "h3", GRACE, TTL, MAX);
+
+		// when: 원래 사용자가 h1을 보낸다
+		Ownership ownership = store().findOwner(sessionId, "h1");
+
+		// then: 공격자의 h3도 함께 무효가 된다
+		assertThat(ownership).isEqualTo(new Ownership(OwnershipStatus.REUSED, 7L));
+		assertThat(store().isActive(sessionId)).isFalse();
+		assertThat(store().rotate(sessionId, "h3", "h4", GRACE, TTL, MAX)).isEqualTo(Rotation.INVALID);
+	}
+
+	@Test
+	void 회전할_때도_옛_토큰이면_재사용으로_보고_세션을_지운다() {
 		// given
 		String sessionId = newSessionId();
 		store().create(sessionId, 7L, "h1", TTL);
+		store().rotate(sessionId, "h1", "h2", GRACE, TTL, MAX);
+		store().rotate(sessionId, "h2", "h3", GRACE, TTL, MAX);
 
-		// when, then
-		assertThat(store().rotate(sessionId, "unknown", "h2", GRACE, TTL, MAX)).isEqualTo(Rotation.INVALID);
-		assertThat(store().rotate(newSessionId(), "h1", "h2", GRACE, TTL, MAX)).isEqualTo(Rotation.INVALID);
-		assertThat(store().findOwner(sessionId, "h1")).contains(7L);
+		// when
+		Rotation rotation = store().rotate(sessionId, "h1", "x", GRACE, TTL, MAX);
+
+		// then
+		assertThat(rotation).isEqualTo(new Rotation(Outcome.REUSED, 7L, Duration.ZERO));
+		assertThat(store().isActive(sessionId)).isFalse();
+	}
+
+	@Test
+	void 현재_토큰으로_회전하는_순간_다른_탭이_대체_토큰을_보내도_유예_시간_안이면_받아_준다() {
+		// given: h1 → h2(현재), h2b(대체)가 발급된 뒤, 한 요청은 h2로 회전했다
+		String sessionId = newSessionId();
+		store().create(sessionId, 7L, "h1", TTL);
+		store().rotate(sessionId, "h1", "h2", GRACE, TTL, MAX);
+		store().rotate(sessionId, "h1", "h2b", GRACE, TTL, MAX);
+		store().rotate(sessionId, "h2", "h3", GRACE, TTL, MAX);
+
+		// when: 거의 동시에 다른 요청이 h2b를 보낸다
+		Rotation rotation = store().rotate(sessionId, "h2b", "h3b", GRACE, TTL, MAX);
+
+		// then: 같은 브라우저의 정상 요청이므로 세션을 지우지 않는다
+		assertThat(rotation.outcome()).isEqualTo(Outcome.GRACE);
+		assertThat(store().findOwner(sessionId, "h3")).isEqualTo(owned(7L));
+		assertThat(store().findOwner(sessionId, "h3b")).isEqualTo(owned(7L));
 	}
 
 	@Test
@@ -285,6 +334,10 @@ class ValkeyDeviceSessionStoreTest {
 
 		// then
 		assertThat(store().isActive(sessionId)).isFalse();
+	}
+
+	private static Ownership owned(long memberId) {
+		return new Ownership(OwnershipStatus.OWNED, memberId);
 	}
 
 	private void createTracked(String sessionId, Instant usedAt) {

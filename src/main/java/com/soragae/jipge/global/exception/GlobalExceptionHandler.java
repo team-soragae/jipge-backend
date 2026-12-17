@@ -13,6 +13,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -88,11 +89,18 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	}
 
 	/**
-	 * 저장소(DB, Valkey) 연결 실패와 응답 시간 초과. Lettuce는 연결 거부를
-	 * {@code RedisConnectionFailureException}(이 예외의 하위 타입)으로, 명령 시간 초과를 {@link QueryTimeoutException}으로
-	 * 바꿔 던진다. SQL 오류나 스크립트 오류처럼 다시 시도해도 실패할 오류는 여기에 해당하지 않아 500으로 남는다.
+	 * 저장소(DB, Valkey) 연결 실패와 응답 시간 초과. SQL 오류나 스크립트 오류처럼 다시 시도해도 실패할 오류는 여기에
+	 * 해당하지 않아 500으로 남는다.
+	 *
+	 * <ul>
+	 *   <li>Lettuce는 연결 거부를 {@code RedisConnectionFailureException}(이 예외의 하위 타입)으로, 명령 시간 초과를
+	 *       {@link QueryTimeoutException}으로 바꿔 던진다.</li>
+	 *   <li>DB는 트랜잭션을 시작할 때 연결을 얻으므로, DB가 꺼져 있으면 {@link CannotCreateTransactionException}이 난다.
+	 *       이 예외는 {@code DataAccessException}이 아니어서 따로 잡는다.</li>
+	 * </ul>
 	 */
-	@ExceptionHandler({ DataAccessResourceFailureException.class, QueryTimeoutException.class })
+	@ExceptionHandler({ DataAccessResourceFailureException.class, QueryTimeoutException.class,
+			CannotCreateTransactionException.class })
 	public ResponseEntity<ErrorResponse> handleStoreUnavailable(Exception exception, HttpServletRequest request) {
 		log.error("Data store unavailable", exception);
 		return toResponse(ErrorResponse.of(CommonErrorCode.UPSTREAM_UNAVAILABLE, RequestIds.current(request)));
