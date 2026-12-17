@@ -8,6 +8,8 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.stereotype.Component;
 
+import com.soragae.jipge.domain.auth.oauth2.OAuth2LoginFailureHandler.LoginFailure;
+import com.soragae.jipge.domain.auth.service.AuthSessionService;
 import com.soragae.jipge.domain.member.dto.LoginMember;
 import com.soragae.jipge.domain.member.entity.MemberStatus;
 
@@ -15,14 +17,19 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * 소셜 로그인에 성공하면 회원의 가입 단계에 맞는 화면으로 보낸다(API 명세, REQ-002).
+ * 소셜 로그인에 성공하면 로그인 상태를 유지할 세션 JWT·리프레시 쿠키를 발급하고, 회원의 가입 단계에 맞는 화면으로
+ * 보낸다(API 명세, REQ-002, D-08).
  *
  * <ul>
- *   <li>필수 약관에 아직 동의하지 않은 회원({@link MemberStatus#PENDING})은 약관 동의 화면({@value #CONSENT_PATH})</li>
+ *   <li>필수 약관에 아직 동의하지 않은 회원({@link MemberStatus#PENDING})은 약관 동의 화면({@value #CONSENT_PATH}).
+ *       돌아갈 화면이 있으면 {@code ?returnTo=}로 넘겨, 동의를 마친 뒤 그 화면으로 돌아가게 한다.</li>
  *   <li>그 밖의 회원은 로그인 전에 보던 화면({@code returnTo}), 없으면 메인 화면</li>
  * </ul>
  *
- * <p>로그인 상태를 유지할 세션 JWT·리프레시 쿠키 발급은 #9에서 이 처리 안에 추가한다.
+ * <p>약관 동의 전 회원에게도 쿠키를 발급한다. 약관 동의 API의 권한이 "회원(PENDING 포함)"이기 때문이다. 쿠키 발급에
+ * 실패하면(Valkey 장애 등) 로그인하지 못한 것이므로 로그인 화면에 {@link LoginFailure#OAUTH_FAILED}로 알린다. 원인과
+ * 관계없이 사용자가 JSON 오류 화면을 보지 않도록 모든 실행 중 예외를 이렇게 처리하고, 다시 로그인하면 원래 화면으로
+ * 돌아갈 수 있게 {@code returnTo}를 함께 넘긴다.
  */
 @Component
 public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
@@ -32,9 +39,12 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
 
 	private static final Logger log = LoggerFactory.getLogger(OAuth2LoginSuccessHandler.class);
 
+	private final AuthSessionService authSessionService;
+
 	private final LoginRedirector loginRedirector;
 
-	public OAuth2LoginSuccessHandler(LoginRedirector loginRedirector) {
+	public OAuth2LoginSuccessHandler(AuthSessionService authSessionService, LoginRedirector loginRedirector) {
+		this.authSessionService = authSessionService;
 		this.loginRedirector = loginRedirector;
 	}
 
@@ -47,11 +57,26 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
 		}
 		LoginMember loginMember = user.getLoginMember();
 		String returnTo = ReturnToAuthorizationRequestResolver.consumeReturnTo(request);
-		String target = (loginMember.status() == MemberStatus.PENDING) ? CONSENT_PATH : returnTo;
+		String target = (loginMember.status() == MemberStatus.PENDING) ? consentPath(returnTo) : returnTo;
+
+		try {
+			this.authSessionService.start(request, response, loginMember.memberId(), loginMember.role(), loginMember.status());
+		}
+		catch (RuntimeException ex) {
+			log.error("Social login failed: could not start session, memberId={}", loginMember.memberId(), ex);
+			this.loginRedirector.redirect(request, response,
+					OAuth2LoginFailureHandler.loginPath(LoginFailure.OAUTH_FAILED, returnTo));
+			return;
+		}
 
 		log.info("Social login succeeded: memberId={}, status={}, newlyRegistered={}", loginMember.memberId(),
 				loginMember.status(), loginMember.newlyRegistered());
 		this.loginRedirector.redirect(request, response, target);
+	}
+
+	/** 약관 동의 화면 경로. 돌아갈 화면이 메인이 아니면 {@code returnTo} 쿼리로 넘긴다(이미 검증한 상대 경로). */
+	static String consentPath(String returnTo) {
+		return ReturnPaths.withReturnTo(CONSENT_PATH, returnTo);
 	}
 
 }

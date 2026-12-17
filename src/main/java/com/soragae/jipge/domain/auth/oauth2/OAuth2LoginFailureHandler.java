@@ -23,6 +23,9 @@ import jakarta.servlet.http.HttpServletResponse;
  *   <li>그 밖의 실패(인증 요청을 찾을 수 없음, 토큰 교환·ID 토큰 검증 실패, 회원 조회·가입 실패) →
  *       {@link LoginFailure#OAUTH_FAILED}</li>
  * </ul>
+ *
+ * <p>로그인을 시작할 때 보관한 돌아갈 화면이 있으면 {@code returnTo}로 함께 넘긴다. 사용자가 다시 로그인하면 원래 보던
+ * 화면으로 돌아갈 수 있다.
  */
 @Component
 public class OAuth2LoginFailureHandler implements AuthenticationFailureHandler {
@@ -48,7 +51,13 @@ public class OAuth2LoginFailureHandler implements AuthenticationFailureHandler {
 
 		// 오류 설명(description)에는 제공자가 돌려준 값이 섞일 수 있어 남기지 않고 오류 코드만 기록한다.
 		log.warn("Social login failed: reason={}, oauth2Error={}", failure, errorCode);
-		this.loginRedirector.redirect(request, response, LOGIN_PATH + "?error=" + failure.name());
+		String returnTo = ReturnToAuthorizationRequestResolver.consumeReturnTo(request);
+		this.loginRedirector.redirect(request, response, loginPath(failure, returnTo));
+	}
+
+	/** 로그인 화면 경로. 실패 사유를 {@code error}로, 메인이 아닌 돌아갈 화면을 {@code returnTo}로 붙인다. */
+	static String loginPath(LoginFailure failure, String returnTo) {
+		return ReturnPaths.withReturnTo(LOGIN_PATH + "?error=" + failure.name(), returnTo);
 	}
 
 	/** 로그인 실패 사유. 로그인 화면의 {@code error} 쿼리 값이며 API 명세의 오류 코드와 같다. */

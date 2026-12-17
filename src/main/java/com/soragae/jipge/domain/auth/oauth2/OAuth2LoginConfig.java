@@ -7,7 +7,6 @@ import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.oauth2.client.OAuth2LoginConfigurer;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
-import org.springframework.security.oauth2.client.web.HttpSessionOAuth2AuthorizedClientRepository;
 
 import com.soragae.jipge.global.config.FrontendProperties;
 
@@ -23,8 +22,8 @@ import com.soragae.jipge.global.config.FrontendProperties;
  * ({@link com.soragae.jipge.global.config.SecurityConfig} 참고). 제공자 등록 정보(client id·secret, 콜백 주소)는
  * {@code spring.security.oauth2.client.registration.*} 설정에 둔다.
  *
- * <p>제공자가 발급한 access token은 로그인 후 쓰지 않는다. 기본 저장소는 서버 메모리에 계속 쌓이므로, 로그인 과정의
- * HTTP 세션에 두었다가 콜백이 끝날 때 세션과 함께 지운다({@link LoginRedirector}).
+ * <p>서버 세션을 쓰지 않는다. 로그인 과정의 인증 요청은 암호화한 쿠키에 두고({@link LoginRequestCookieRepository}),
+ * 제공자가 발급한 토큰은 로그인 후 쓰지 않으므로 저장하지 않는다({@link DiscardingAuthorizedClientRepository}).
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(FrontendProperties.class)
@@ -44,15 +43,17 @@ public class OAuth2LoginConfig {
 
 	@Bean
 	public Customizer<OAuth2LoginConfigurer<HttpSecurity>> oauth2LoginCustomizer(
-			ReturnToAuthorizationRequestResolver authorizationRequestResolver, MemberOidcUserService oidcUserService,
+			ReturnToAuthorizationRequestResolver authorizationRequestResolver,
+			LoginRequestCookieRepository authorizationRequestRepository, MemberOidcUserService oidcUserService,
 			OAuth2LoginSuccessHandler successHandler, OAuth2LoginFailureHandler failureHandler) {
 		return (oauth2Login) -> oauth2Login
 			// 로그인 화면은 프론트엔드에 있다. 지정하지 않으면 Security가 /login에 기본 로그인 화면을 만든다.
 			.loginPage(AUTHORIZATION_BASE_URI + "/google")
 			.authorizationEndpoint((authorization) -> authorization.baseUri(AUTHORIZATION_BASE_URI)
-				.authorizationRequestResolver(authorizationRequestResolver))
+				.authorizationRequestResolver(authorizationRequestResolver)
+				.authorizationRequestRepository(authorizationRequestRepository))
 			.redirectionEndpoint((redirection) -> redirection.baseUri(CALLBACK_BASE_URI + "/*"))
-			.authorizedClientRepository(new HttpSessionOAuth2AuthorizedClientRepository())
+			.authorizedClientRepository(new DiscardingAuthorizedClientRepository())
 			.userInfoEndpoint((userInfo) -> userInfo.oidcUserService(oidcUserService))
 			.successHandler(successHandler)
 			.failureHandler(failureHandler);

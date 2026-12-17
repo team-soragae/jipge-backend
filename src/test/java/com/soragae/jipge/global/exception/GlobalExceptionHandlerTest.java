@@ -17,10 +17,13 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -43,7 +46,7 @@ import jakarta.validation.constraints.NotBlank;
  * {@link GlobalExceptionHandler}가 예외 종류별로 올바른 상태와 공통 오류 응답을 만드는지 검증한다.
  * 테스트 전용 컨트롤러가 던진 예외가 실제 흐름(필터 → 컨트롤러 → 예외 처리기)을 거친 응답을 확인한다. (DB 불필요)
  */
-@WebMvcTest
+@WebMvcTest(GlobalExceptionHandlerTest.TestController.class)
 @Import({ SecurityConfig.class, GlobalExceptionHandlerTest.TestController.class })
 @ExtendWith(OutputCaptureExtension.class)
 class GlobalExceptionHandlerTest {
@@ -289,6 +292,21 @@ class GlobalExceptionHandlerTest {
 
 	}
 
+	@Test
+	void 저장소에_연결할_수_없거나_시간이_초과되면_재시도할_수_있는_503으로_응답한다() throws Exception {
+		// when
+		ResultActions refused = mockMvc.perform(get(BASE + "/store-down").header(RequestIds.HEADER, REQUEST_ID));
+		ResultActions timeout = mockMvc.perform(get(BASE + "/store-timeout").header(RequestIds.HEADER, REQUEST_ID));
+		ResultActions dbDown = mockMvc.perform(get(BASE + "/db-down").header(RequestIds.HEADER, REQUEST_ID));
+
+		// then
+		assertErrorResponse(refused, HttpStatus.SERVICE_UNAVAILABLE, "UPSTREAM_UNAVAILABLE")
+			.andExpect(jsonPath("$.retryable").value(true));
+		assertErrorResponse(timeout, HttpStatus.SERVICE_UNAVAILABLE, "UPSTREAM_UNAVAILABLE");
+		assertErrorResponse(dbDown, HttpStatus.SERVICE_UNAVAILABLE, "UPSTREAM_UNAVAILABLE");
+		assertThat(refused.andReturn().getResponse().getContentAsString()).doesNotContain(SECRET);
+	}
+
 	record TestRequest(@NotBlank String name, @Min(1) int age) {
 	}
 
@@ -311,6 +329,22 @@ class GlobalExceptionHandlerTest {
 		@GetMapping(BASE + "/external")
 		String external() {
 			throw new BusinessException(CommonErrorCode.UPSTREAM_UNAVAILABLE, new IllegalStateException(SECRET));
+		}
+
+		@GetMapping(BASE + "/store-down")
+		String storeDown() {
+			throw new RedisConnectionFailureException(SECRET);
+		}
+
+		@GetMapping(BASE + "/store-timeout")
+		String storeTimeout() {
+			throw new QueryTimeoutException(SECRET);
+		}
+
+		/** DB가 꺼져 트랜잭션을 시작할 때 연결을 얻지 못한 경우. */
+		@GetMapping(BASE + "/db-down")
+		String dbDown() {
+			throw new CannotCreateTransactionException(SECRET);
 		}
 
 		@PostMapping(BASE + "/body")

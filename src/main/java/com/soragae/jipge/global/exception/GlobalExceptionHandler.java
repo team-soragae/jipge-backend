@@ -7,10 +7,13 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSourceResolvable;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -41,7 +44,10 @@ import jakarta.validation.Path;
  *   <li>Content-Type을 직접 지정한다. 지정하지 않으면 {@code Accept}가 JSON이 아닌 요청에서 응답을 쓰지 못해
  *       본문 없는 406으로 바뀐다.</li>
  *   <li>예외 메시지와 스택 트레이스는 클래스 이름·SQL·입력값이 섞일 수 있어 응답에 넣지 않고 로그에만 남긴다.</li>
- *   <li>로그: 5xx는 ERROR(스택 포함), {@link BusinessException}의 4xx는 WARN, 그 밖의 4xx는 요청 로그로 충분해 남기지 않는다.</li>
+ *   <li>DB·Valkey에 연결할 수 없거나 응답이 시간 안에 오지 않으면 503 {@code UPSTREAM_UNAVAILABLE}로 응답한다. 잠시 뒤
+ *       다시 시도하면 성공할 수 있는 일시 장애이므로, 프론트엔드가 로그아웃이 아니라 재시도로 처리하게 한다.</li>
+ *   <li>로그: 5xx는 ERROR(스택 포함), {@link BusinessException}의 4xx는 WARN, 그 밖의 4xx는 요청 로그로 충분해 남기지 않는다.
+ *       단, 401(로그인 필요·세션 만료)은 세션 JWT가 만료될 때마다 정상적으로 생기므로 INFO로 남긴다.</li>
  * </ul>
  *
  * <p>Spring Security를 추가할 때 주의: 아래의 {@code Exception} 처리기가 권한·인증 예외까지 잡아 500으로 응답하므로,
@@ -58,7 +64,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		ErrorCode errorCode = exception.getErrorCode();
 		if (errorCode.status().is5xxServerError()) {
 			log.error("{}: {}", errorCode.code(), exception.getMessage(), exception);
-		} else {
+		}
+		else if (errorCode.status() == HttpStatus.UNAUTHORIZED) {
+			log.info("{}: {}", errorCode.code(), exception.getMessage());
+		}
+		else {
 			log.warn("{}: {}", errorCode.code(), exception.getMessage());
 		}
 		return toResponse(ErrorResponse.of(errorCode, exception.getMessage(), RequestIds.current(request)));
@@ -76,6 +86,24 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 			.map(violation -> new FieldErrorDetail(lastNodeName(violation), violation.getMessage()))
 			.toList();
 		return toResponse(ErrorResponse.validationFailed(details, RequestIds.current(request)));
+	}
+
+	/**
+	 * 저장소(DB, Valkey) 연결 실패와 응답 시간 초과. SQL 오류나 스크립트 오류처럼 다시 시도해도 실패할 오류는 여기에
+	 * 해당하지 않아 500으로 남는다.
+	 *
+	 * <ul>
+	 *   <li>Lettuce는 연결 거부를 {@code RedisConnectionFailureException}(이 예외의 하위 타입)으로, 명령 시간 초과를
+	 *       {@link QueryTimeoutException}으로 바꿔 던진다.</li>
+	 *   <li>DB는 트랜잭션을 시작할 때 연결을 얻으므로, DB가 꺼져 있으면 {@link CannotCreateTransactionException}이 난다.
+	 *       이 예외는 {@code DataAccessException}이 아니어서 따로 잡는다.</li>
+	 * </ul>
+	 */
+	@ExceptionHandler({ DataAccessResourceFailureException.class, QueryTimeoutException.class,
+			CannotCreateTransactionException.class })
+	public ResponseEntity<ErrorResponse> handleStoreUnavailable(Exception exception, HttpServletRequest request) {
+		log.error("Data store unavailable", exception);
+		return toResponse(ErrorResponse.of(CommonErrorCode.UPSTREAM_UNAVAILABLE, RequestIds.current(request)));
 	}
 
 	@ExceptionHandler(Exception.class)

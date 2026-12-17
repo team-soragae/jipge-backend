@@ -9,6 +9,13 @@ jipge:
   frontend:
     # 로컬은 프론트엔드(Vite)와 서버의 포트가 달라 로그인 후 프론트엔드 주소로 이동해야 한다.
     base-url: ${FRONTEND_BASE_URL:http://localhost:5173}
+  auth:
+    jwt:
+      # JWT_PRIVATE_KEY가 없으면 실행 중에만 쓰는 임시 키를 만든다. 재시작하면 다시 로그인해야 한다.
+      ephemeral-key-allowed: true
+    cookie:
+      # 로컬은 HTTP이므로 쿠키 접두어(__Host-, __Secure-)와 Secure 속성을 뺀다(API 명세 "로컬 개발").
+      secure: false
 logging:
   level:
     org.hibernate.SQL: debug

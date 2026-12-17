@@ -13,11 +13,14 @@ spring:
     open-in-view: false
   data:
     redis:
-      # Valkey(Redis 호환). 리프레시 토큰, 로그아웃한 JWT 차단 목록, 사용량 카운터, 비회원 대화를 저장한다.
+      # Valkey(Redis 호환). 기기 세션(리프레시 토큰), 사용량 카운터, 비회원 대화를 저장한다.
       # 기본값은 jipge-infra의 로컬 Valkey(127.0.0.1:16379, 비밀번호 없음)다.
       host: ${VALKEY_HOST:localhost}
       port: ${VALKEY_PORT:16379}
       password: ${VALKEY_PASSWORD:}
+      # 기본값(명령 60초)이면 Valkey가 멈췄을 때 요청 스레드가 60초씩 묶인다. 짧게 끊고 오류로 응답한다.
+      connect-timeout: 1s
+      timeout: 2s
   security:
     oauth2:
       client:
@@ -36,6 +39,36 @@ jipge:
   frontend:
     # 로그인 후 리다이렉트할 프론트엔드 주소. 운영은 Nginx가 한 도메인으로 제공하므로 비워 두고 상대 경로로 이동한다.
     base-url: ${FRONTEND_BASE_URL:}
+  auth:
+    # 회원 인증(D-08). issuer·audience·쿠키 이름은 FastAPI가 같은 값으로 검증하므로 AI 담당과 함께 바꾼다.
+    jwt:
+      # RS256 서명용 RSA 개인키(PKCS#8). 운영은 필수이며, 없으면 서버가 시작되지 않는다.
+      private-key: ${JWT_PRIVATE_KEY:}
+      ephemeral-key-allowed: false
+      issuer: jipge-backend
+      audience: jipge
+      session-ttl: 30m
+    refresh:
+      ttl: 14d
+      # 응답 유실·동시 재발급으로 이미 회전된 리프레시 토큰이 다시 올 때 받아 주는 시간. 지나서 오면 탈취로 보고
+      # 세션을 지우므로, 느린 모바일 재시도도 받을 수 있게 둔다(팀 합의 후 조정)
+      reuse-grace: 30s
+      # 재발급으로 연장해도 로그인 후 이 기간이 지나면 다시 로그인한다
+      max-lifetime: 30d
+      # 회원당 동시에 유지할 기기 세션 수. 넘으면 가장 오래된 세션을 지운다
+      max-sessions: 5
+    cookie:
+      # __Host-·__Secure- 접두어와 Secure 속성. HTTPS에서만 저장되므로 로컬 HTTP에서는 끈다.
+      secure: true
+management:
+  endpoint:
+    health:
+      probes:
+        # 컨테이너 생존 확인(liveness)은 /actuator/health/liveness, 트래픽 투입 확인(readiness)은
+        # /actuator/health/readiness를 쓴다. 둘 다 DB·Valkey 상태를 보지 않는다.
+        # /actuator/health는 DB·Valkey 중 하나만 멈춰도 503(DOWN)이 되므로, 이것으로 생존을 확인하면 저장소 장애 때
+        # 서버가 계속 재시작된다. 저장소 장애는 API가 503 UPSTREAM_UNAVAILABLE로 알리고 회복되면 그대로 이어진다.
+        enabled: true
 springdoc:
   # API가 참조하지 않는 스키마(오류 응답 형식)도 문서에 남긴다. (OpenApiConfig 참고)
   remove-broken-reference-definitions: false
