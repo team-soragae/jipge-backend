@@ -1,0 +1,56 @@
+package com.soragae.jipge.domain.conversation.dto;
+
+import java.util.List;
+
+import org.jspecify.annotations.Nullable;
+
+import com.soragae.jipge.domain.conversation.entity.MessageRole;
+import com.soragae.jipge.domain.conversation.entity.MessageStatus;
+import com.soragae.jipge.domain.conversation.entity.UiComponentStatus;
+
+import tools.jackson.databind.JsonNode;
+
+/**
+ * 턴 접수 응답. FastAPI는 이 값으로 추론하고 완료 보고로 새 대화 상태를 돌려준다(상태 설계서 7절).
+ *
+ * @param turnId 턴 ID({@code t_} + ULID)
+ * @param userMessageId 저장한 사용자 메시지 ID
+ * @param turnToken 완료·실패 보고 때 보낼 턴 토큰. [확인] M1에서는 검사하지 않는 임의 값이다.
+ * @param subject 요청한 사용자
+ * @param profile 판정용 주거 프로필. 주거 프로필 기능(#14) 전까지 {@code null}이다.
+ * @param stateVersion 현재 조건 버전. 완료 보고의 {@code baseStateVersion}으로 돌려준다.
+ * @param state 현재 대화 상태
+ * @param recentMessages 최근 5턴의 메시지(오래된 순). 방금 접수한 입력은 들어 있지 않다.
+ */
+public record TurnAcceptResponse(String turnId, String userMessageId, String turnToken, Subject subject,
+		@Nullable JsonNode profile, int stateVersion, JsonNode state, List<RecentMessage> recentMessages) {
+
+	/**
+	 * 요청한 사용자.
+	 *
+	 * <p>[확인] API 명세에 형식이 없어 정한 값이다. 비회원을 지원하면(#12) {@code type}은 {@code GUEST}, {@code id}는
+	 * 비회원 ID({@code g_} + ULID)가 된다. 그래서 {@code id}는 회원도 문자열로 준다.
+	 *
+	 * @param type {@code MEMBER}
+	 * @param id 회원 ID
+	 */
+	public record Subject(String type, String id) {
+
+		public static Subject member(long memberId) {
+			return new Subject("MEMBER", Long.toString(memberId));
+		}
+
+	}
+
+	/** 최근 메시지. 카드는 요약 필드만 담는다(상태 설계서 7절). */
+	public record RecentMessage(MessageRole role, String content, MessageStatus status,
+			List<RecentComponent> components) {
+
+	}
+
+	public record RecentComponent(String componentId, String type, UiComponentStatus status,
+			@Nullable String resultId, String fallbackText) {
+
+	}
+
+}
