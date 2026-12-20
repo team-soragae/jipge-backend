@@ -1,0 +1,39 @@
+package com.soragae.jipge.domain.member.exception;
+
+import org.springframework.http.HttpStatus;
+
+import com.soragae.jipge.global.exception.ErrorCode;
+
+/**
+ * 회원 가입·동의의 오류 코드. 코드 이름, 상태, 문구는 API 명세서 "오류 코드"를 따른다.
+ */
+public enum MemberErrorCode implements ErrorCode {
+
+	/** 만 14세 이상 확인에 동의하지 않았다. 가입을 취소하고 회원을 삭제한다(D-18). */
+	UNDER_14(HttpStatus.FORBIDDEN, "만 14세 이상만 가입할 수 있어요.");
+
+	private final HttpStatus status;
+
+	private final String message;
+
+	MemberErrorCode(HttpStatus status, String message) {
+		this.status = status;
+		this.message = message;
+	}
+
+	@Override
+	public HttpStatus status() {
+		return this.status;
+	}
+
+	@Override
+	public String code() {
+		return name();
+	}
+
+	@Override
+	public String message() {
+		return this.message;
+	}
+
+}
