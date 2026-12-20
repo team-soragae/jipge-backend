@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
+import com.soragae.jipge.domain.auth.token.AuthProperties;
 import com.soragae.jipge.domain.auth.token.DeviceSessionService;
 import com.soragae.jipge.domain.auth.token.DeviceSessionService.RefreshToken;
 import com.soragae.jipge.domain.auth.token.DeviceSessionService.SessionOwner;
@@ -49,8 +50,12 @@ public class AuthSessionService {
 
 	private final AuthCookies authCookies;
 
+	/** 기기 세션의 유효 기간. 세션 JWT만 다시 발급할 때 쿠키 유효 기간으로 쓴다. */
+	private final Duration refreshTtl;
+
 	public AuthSessionService(SessionTokenService sessionTokenService, DeviceSessionService deviceSessionService,
-			MemberRepository memberRepository, AuthCookies authCookies) {
+			MemberRepository memberRepository, AuthCookies authCookies, AuthProperties properties) {
+		this.refreshTtl = properties.refresh().ttl();
 		this.sessionTokenService = sessionTokenService;
 		this.deviceSessionService = deviceSessionService;
 		this.memberRepository = memberRepository;
@@ -122,6 +127,39 @@ public class AuthSessionService {
 		}
 		catch (DataAccessException ex) {
 			log.warn("Logout could not revoke the device session; it will expire by its TTL", ex);
+		}
+	}
+
+	/**
+	 * 같은 기기 세션의 세션 JWT를 회원의 현재 권한과 가입 단계로 다시 발급한다. 약관 동의로 가입을 마친 직후처럼, 세션
+	 * JWT에 담긴 값이 방금 옛 값이 되었을 때 쓴다. 리프레시 토큰은 그대로 둔다.
+	 *
+	 * @param sessionId 요청에서 검증한 기기 세션 ID
+	 * @throws BusinessException {@link CommonErrorCode#SESSION_EXPIRED}: 회원이 없을 때(탈퇴). 인증 쿠키를 지운다.
+	 */
+	public void reissue(HttpServletResponse response, long memberId, String sessionId) {
+		Member member = this.memberRepository.findById(memberId).orElseThrow(() -> sessionExpired(response));
+		SessionToken session = this.sessionTokenService.issue(memberId, member.getRole(), member.getStatus(),
+				sessionId);
+		// 쿠키는 기기 세션보다 조금 오래 남을 수 있다. 세션이 끝나면 JWT 검증이 거부하므로 로그인 상태가 늘어나지는 않는다.
+		this.authCookies.writeSession(response, session.value(), this.refreshTtl);
+	}
+
+	/**
+	 * 회원의 로그인 상태를 모든 기기에서 끝낸다. 가입 취소·탈퇴처럼 회원이 삭제된 뒤에 쓴다. 인증 쿠키를 먼저 지우고
+	 * 기기 세션을 지운다.
+	 *
+	 * <p>Valkey 장애로 세션을 지우지 못해도 성공으로 끝낸다. 회원이 이미 없으므로 남은 세션으로는 회원 기능을 쓸 수 없고,
+	 * 유효 기간이 지나면 사라진다.
+	 */
+	public void endAll(HttpServletResponse response, long memberId) {
+		this.authCookies.clear(response);
+		try {
+			int revoked = this.deviceSessionService.revokeAllSessions(memberId);
+			log.info("All sessions ended: memberId={}, sessions={}", memberId, revoked);
+		}
+		catch (DataAccessException ex) {
+			log.warn("Could not revoke the device sessions; they will expire by their TTL: memberId={}", memberId, ex);
 		}
 	}
 
