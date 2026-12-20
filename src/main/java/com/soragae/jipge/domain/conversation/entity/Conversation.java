@@ -1,0 +1,134 @@
+package com.soragae.jipge.domain.conversation.entity;
+
+import java.time.Instant;
+
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+import org.jspecify.annotations.Nullable;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+
+/**
+ * 회원 대화와 대화 상태({@code conversations}). 대화 상태({@code state})는 채팅과 카드가 함께 쓰는 조건이다(D-35).
+ *
+ * <p>{@code state}는 JSON 문자열 그대로 보관한다. 형식은 상태 설계서 v1.0을 따르며 안쪽 필드는 FastAPI가 책임진다.
+ * 조건({@code state.conditions})이 바뀔 때만 {@code stateVersion}을 올린다.
+ */
+@Entity
+@Table(name = "conversations")
+public class Conversation extends AssignedIdEntity {
+
+	@Id
+	@Column(name = "id", length = 30)
+	private String id;
+
+	@Column(name = "member_id", nullable = false, updatable = false)
+	private long memberId;
+
+	@Column(name = "title", length = 100)
+	private @Nullable String title;
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = "status", nullable = false, length = 10)
+	private ConversationStatus status;
+
+	@JdbcTypeCode(SqlTypes.JSON)
+	@Column(name = "state", nullable = false)
+	private String state;
+
+	@Column(name = "state_version", nullable = false)
+	private int stateVersion;
+
+	@Column(name = "state_schema_version", nullable = false)
+	private int stateSchemaVersion;
+
+	@Column(name = "last_message_at", nullable = false)
+	private Instant lastMessageAt;
+
+	@Column(name = "created_at", nullable = false, updatable = false)
+	private Instant createdAt;
+
+	@Column(name = "deleted_at")
+	private @Nullable Instant deletedAt;
+
+	/** JPA가 객체를 만들 때 사용하는 기본 생성자. */
+	protected Conversation() {
+	}
+
+	/**
+	 * 새 대화를 만든다. 조건 버전은 0에서 시작한다.
+	 *
+	 * @param state 초기 대화 상태(JSON 문자열)
+	 */
+	public Conversation(String id, long memberId, String state, Instant now) {
+		this.id = id;
+		this.memberId = memberId;
+		this.status = ConversationStatus.ACTIVE;
+		this.state = state;
+		this.stateVersion = 0;
+		this.stateSchemaVersion = 1;
+		this.lastMessageAt = now;
+		this.createdAt = now;
+	}
+
+	/**
+	 * 턴 완료 보고의 대화 상태를 저장한다.
+	 *
+	 * @param conditionsChanged 조건이 실제로 바뀌었는지. 바뀌었을 때만 조건 버전을 1 올린다(상태 설계서 4.1절).
+	 */
+	public void updateState(String state, int stateSchemaVersion, boolean conditionsChanged) {
+		this.state = state;
+		this.stateSchemaVersion = stateSchemaVersion;
+		if (conditionsChanged) {
+			this.stateVersion++;
+		}
+	}
+
+	/** 메시지가 추가된 시각을 기록한다. 대화 목록 정렬에 쓴다. */
+	public void touch(Instant now) {
+		this.lastMessageAt = now;
+	}
+
+	public boolean isOwnedBy(long memberId) {
+		return this.memberId == memberId;
+	}
+
+	public boolean isActive() {
+		return this.status == ConversationStatus.ACTIVE;
+	}
+
+	@Override
+	public String getId() {
+		return this.id;
+	}
+
+	public long getMemberId() {
+		return this.memberId;
+	}
+
+	public @Nullable String getTitle() {
+		return this.title;
+	}
+
+	public String getState() {
+		return this.state;
+	}
+
+	public int getStateVersion() {
+		return this.stateVersion;
+	}
+
+	public int getStateSchemaVersion() {
+		return this.stateSchemaVersion;
+	}
+
+	public Instant getLastMessageAt() {
+		return this.lastMessageAt;
+	}
+
+}

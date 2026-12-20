@@ -2,6 +2,8 @@ package com.soragae.jipge.domain.auth.web;
 
 import com.soragae.jipge.domain.member.entity.MemberRole;
 import com.soragae.jipge.domain.member.entity.MemberStatus;
+import com.soragae.jipge.global.exception.BusinessException;
+import com.soragae.jipge.global.exception.CommonErrorCode;
 
 /**
  * 요청을 보낸 회원. 세션 쿠키의 JWT를 검증해 만든다({@link CurrentMemberArgumentResolver}).
@@ -22,5 +24,18 @@ import com.soragae.jipge.domain.member.entity.MemberStatus;
  * @param sessionId 기기 세션 ID
  */
 public record CurrentMember(long memberId, MemberRole role, MemberStatus status, String sessionId) {
+
+	/**
+	 * 필수 약관 동의를 마친 회원(ACTIVE)인지 확인한다. API 명세의 권한 "회원"은 ACTIVE 회원을 뜻한다.
+	 *
+	 * @return 이 회원
+	 * @throws BusinessException {@link CommonErrorCode#TERMS_REQUIRED}: 약관 동의 전(PENDING) 회원
+	 */
+	public CurrentMember requireActive() {
+		if (this.status != MemberStatus.ACTIVE) {
+			throw new BusinessException(CommonErrorCode.TERMS_REQUIRED);
+		}
+		return this;
+	}
 
 }

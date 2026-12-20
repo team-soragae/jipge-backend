@@ -1,0 +1,26 @@
+package com.soragae.jipge.domain.conversation.repository;
+
+import java.util.Collection;
+import java.util.List;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import com.soragae.jipge.domain.conversation.entity.UiComponent;
+
+/**
+ * 카드 저장소.
+ */
+public interface UiComponentRepository extends JpaRepository<UiComponent, String> {
+
+	/** 대화의 마지막 카드 순번. 카드가 없으면 0이다. 대화 행을 잠근 트랜잭션 안에서 호출한다. */
+	@Query("select coalesce(max(c.seq), 0) from UiComponent c where c.conversationId = :conversationId")
+	int findMaxSeq(@Param("conversationId") String conversationId);
+
+	List<UiComponent> findByMessageIdInOrderBySeqAsc(Collection<String> messageIds);
+
+	/** 이 대화에 속한 카드만 찾는다. 다른 대화의 카드 ID가 섞여 와도 건드리지 않기 위함이다. */
+	List<UiComponent> findByConversationIdAndIdIn(String conversationId, Collection<String> ids);
+
+}
