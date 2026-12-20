@@ -1,0 +1,51 @@
+package com.soragae.jipge.domain.member.service;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.soragae.jipge.domain.member.dto.MeResponse;
+import com.soragae.jipge.domain.member.entity.Member;
+import com.soragae.jipge.domain.member.entity.MemberProfile;
+import com.soragae.jipge.domain.member.repository.MemberProfileRepository;
+import com.soragae.jipge.domain.member.repository.MemberRepository;
+import com.soragae.jipge.global.exception.BusinessException;
+import com.soragae.jipge.global.exception.CommonErrorCode;
+
+/**
+ * 회원 정보를 조회한다(REQ-005).
+ */
+@Service
+public class MemberQueryService {
+
+	/**
+	 * 회원의 하루 질문 상한(NFR-036). 사용량 집계는 #13에서 구현하며, 그 전까지 사용 횟수는 0으로 응답한다.
+	 */
+	static final int DAILY_QUESTION_LIMIT = 50;
+
+	private final MemberRepository memberRepository;
+
+	private final MemberProfileRepository memberProfileRepository;
+
+	public MemberQueryService(MemberRepository memberRepository, MemberProfileRepository memberProfileRepository) {
+		this.memberRepository = memberRepository;
+		this.memberProfileRepository = memberProfileRepository;
+	}
+
+	/**
+	 * 내 정보를 조회한다. 권한과 가입 단계는 세션 JWT의 값이 아니라 DB의 현재 값을 돌려준다(약관 동의 직후처럼 JWT를
+	 * 아직 재발급하지 않았을 때도 최신 상태를 보여 준다).
+	 *
+	 * @throws BusinessException {@link CommonErrorCode#SESSION_EXPIRED}: 세션은 남아 있는데 회원이 없을 때(탈퇴).
+	 */
+	@Transactional(readOnly = true)
+	public MeResponse getMe(long memberId) {
+		Member member = this.memberRepository.findById(memberId)
+			.orElseThrow(() -> new BusinessException(CommonErrorCode.SESSION_EXPIRED));
+		MemberProfile profile = this.memberProfileRepository.findById(memberId)
+			.orElseThrow(() -> new IllegalStateException("Member profile is missing: memberId=" + memberId));
+		return new MeResponse(memberId, profile.getNickname(), profile.getEmail(), profile.getProfileImageUrl(),
+				member.getRole(), member.getStatus(), member.isOnboardingCompleted(),
+				new MeResponse.Usage(DAILY_QUESTION_LIMIT, 0));
+	}
+
+}
