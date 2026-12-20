@@ -63,7 +63,7 @@ docker compose up -d
 ```
 - 첫 실행 시 파일 다운로드로 수분 소요.
 - `Started JipgeApplication` 출력 시 정상 실행.
-- 로컬 개발용 `local` 프로필로 실행되어 SQL과 파라미터 값이 로그에 출력됨. (`application-local.yaml`)
+- 로컬 개발용 `local` 프로필로 실행되어 SQL이 로그에 출력됨. 파라미터 값은 `.env`에 `SQL_BIND_LOG_LEVEL=trace`를 넣었을 때만 출력됨. (`application-local.yaml`)
 - `BUILD SUCCESSFUL`만 출력되고 `Started JipgeApplication`이 출력되지 않으면 실행 실패.
 - **.env** 파일이 존재하고 값이 제대로 준비돼야 하고, **DB**가 제대로 실행되어 있어야 정상 동작.
 
