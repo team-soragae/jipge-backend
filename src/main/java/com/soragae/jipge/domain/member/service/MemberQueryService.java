@@ -31,6 +31,12 @@ public class MemberQueryService {
 		this.memberProfileRepository = memberProfileRepository;
 	}
 
+	/** 회원이 있는지 확인한다. 탈퇴한 회원은 행이 없다. */
+	@Transactional(readOnly = true)
+	public boolean exists(long memberId) {
+		return this.memberRepository.existsById(memberId);
+	}
+
 	/**
 	 * 내 정보를 조회한다. 권한과 가입 단계는 세션 JWT의 값이 아니라 DB의 현재 값을 돌려준다(약관 동의 직후처럼 JWT를
 	 * 아직 재발급하지 않았을 때도 최신 상태를 보여 준다).
