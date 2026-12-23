@@ -35,6 +35,9 @@ public class CorsConfig {
 	/** 요청 추적 필터 다음, Spring Security(-100)보다 앞. CORS로 거부된 요청의 로그에도 요청 ID가 남는다. */
 	static final int FILTER_ORDER = Ordered.HIGHEST_PRECEDENCE + 10;
 
+	/** CSRF 이중 제출 헤더(API 명세 "CSRF"). */
+	private static final String CSRF_HEADER = "X-CSRF-Token";
+
 	private static final Duration PREFLIGHT_MAX_AGE = Duration.ofHours(1);
 
 	@Bean
@@ -42,7 +45,8 @@ public class CorsConfig {
 		CorsConfiguration configuration = new CorsConfiguration();
 		configuration.setAllowedOrigins(properties.allowedOrigins());
 		configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-		configuration.setAllowedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE, RequestIds.HEADER));
+		configuration.setAllowedHeaders(
+				List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE, RequestIds.HEADER, CSRF_HEADER));
 		configuration.setExposedHeaders(List.of(RequestIds.HEADER));
 		configuration.setAllowCredentials(true);
 		configuration.setMaxAge(PREFLIGHT_MAX_AGE);

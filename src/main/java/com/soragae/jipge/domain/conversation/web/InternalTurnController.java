@@ -11,7 +11,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.soragae.jipge.domain.auth.internal.AllowedCaller;
+import com.soragae.jipge.domain.auth.internal.ServiceCaller;
 import com.soragae.jipge.domain.auth.service.SessionAuthenticator;
+import com.soragae.jipge.domain.auth.token.TurnTokenService;
 import com.soragae.jipge.domain.auth.web.CurrentMember;
 import com.soragae.jipge.domain.conversation.dto.TurnAcceptRequest;
 import com.soragae.jipge.domain.conversation.dto.TurnAcceptResponse;
@@ -29,8 +32,8 @@ import jakarta.validation.Valid;
 /**
  * FastAPI 전용 턴 API(API 명세 "Spring 내부 API"). {@code /internal}은 Nginx가 외부에 열지 않는다(D-08).
  *
- * <p>[확인] M1 얇은 연결에서는 서비스 토큰·턴 토큰을 검사하지 않는다. 턴 접수만 사용자 세션 JWT를 다시 검증해 회원을
- * 확인하고, 완료·실패 보고는 턴 ID만으로 받는다. 첫 통합 배포(12/24) 전에 토큰 검사를 붙인다(#10).
+ * <p>모든 요청은 서비스 토큰({@link AllowedCaller})이 필요하다. 턴 접수는 사용자 세션 JWT를 다시 검증해 회원을 확인하고,
+ * 완료·실패 보고는 접수 때 발급한 턴 토큰으로 그 턴의 보고인지 확인한다.
  */
 @Tag(name = "내부")
 @RestController
@@ -41,9 +44,13 @@ public class InternalTurnController {
 
 	private final TurnService turnService;
 
-	public InternalTurnController(SessionAuthenticator sessionAuthenticator, TurnService turnService) {
+	private final TurnTokenService turnTokenService;
+
+	public InternalTurnController(SessionAuthenticator sessionAuthenticator, TurnService turnService,
+			TurnTokenService turnTokenService) {
 		this.sessionAuthenticator = sessionAuthenticator;
 		this.turnService = turnService;
+		this.turnTokenService = turnTokenService;
 	}
 
 	@Operation(summary = "턴 접수",
@@ -51,10 +58,11 @@ public class InternalTurnController {
 					+ "보내면 처음 접수한 턴을 돌려준다. 사용자 세션 JWT를 Authorization: Bearer 헤더로 보낸다.")
 	@ApiResponse(responseCode = "201", description = "턴 접수(재전송 포함)")
 	@ApiResponse(responseCode = "401", description = "LOGIN_REQUIRED: 헤더 없음. SESSION_EXPIRED: JWT 만료·무효")
-	@ApiResponse(responseCode = "403", description = "FORBIDDEN_RESOURCE: 다른 회원의 대화. TERMS_REQUIRED: 약관 동의 전 회원")
+	@ApiResponse(responseCode = "403", description = "FORBIDDEN_RESOURCE: 다른 회원의 대화, 서비스 토큰 불일치. TERMS_REQUIRED: 약관 동의 전 회원")
 	@ApiResponse(responseCode = "404", description = "NOT_FOUND: 없거나 삭제된 대화")
 	@ApiResponse(responseCode = "409", description = "TURN_IN_PROGRESS, STATE_VERSION_CONFLICT")
 	@ApiResponse(responseCode = "422", description = "VALIDATION_FAILED: 요청 형식 오류")
+	@AllowedCaller(ServiceCaller.AI_API)
 	@PostMapping("/conversations/{conversationId}/turns")
 	@ResponseStatus(HttpStatus.CREATED)
 	public TurnAcceptResponse accept(
@@ -73,9 +81,14 @@ public class InternalTurnController {
 	@ApiResponse(responseCode = "409",
 			description = "STATE_VERSION_CONFLICT: baseStateVersion 불일치. TURN_NOT_RUNNING: 이미 실패·중단된 턴")
 	@ApiResponse(responseCode = "422", description = "VALIDATION_FAILED: state·카드 검사 실패. 재시도하지 않는다.")
+	@ApiResponse(responseCode = "403", description = "FORBIDDEN_RESOURCE: 서비스 토큰·턴 토큰 없음·불일치")
+	@AllowedCaller(ServiceCaller.AI_WORKER)
 	@PostMapping("/turns/{turnId}/complete")
 	public TurnCompleteResponse complete(@PathVariable String turnId,
+			@Parameter(description = "턴 접수 응답의 turnToken") @RequestHeader(name = TurnTokenService.HEADER,
+					required = false) @Nullable String turnToken,
 			@Valid @RequestBody TurnCompleteRequest request) {
+		this.turnTokenService.requireValid(turnId, turnToken);
 		return this.turnService.complete(turnId, request);
 	}
 
@@ -84,8 +97,14 @@ public class InternalTurnController {
 					+ "턴이면 아무것도 하지 않고 200으로 응답한다.")
 	@ApiResponse(responseCode = "200", description = "처리 완료")
 	@ApiResponse(responseCode = "404", description = "NOT_FOUND: 없는 턴")
+	@ApiResponse(responseCode = "403", description = "FORBIDDEN_RESOURCE: 서비스 토큰·턴 토큰 없음·불일치")
+	@AllowedCaller(ServiceCaller.AI_WORKER)
 	@PostMapping("/turns/{turnId}/fail")
-	public void fail(@PathVariable String turnId, @Valid @RequestBody TurnFailRequest request) {
+	public void fail(@PathVariable String turnId,
+			@Parameter(description = "턴 접수 응답의 turnToken") @RequestHeader(name = TurnTokenService.HEADER,
+					required = false) @Nullable String turnToken,
+			@Valid @RequestBody TurnFailRequest request) {
+		this.turnTokenService.requireValid(turnId, turnToken);
 		this.turnService.fail(turnId, request);
 	}
 

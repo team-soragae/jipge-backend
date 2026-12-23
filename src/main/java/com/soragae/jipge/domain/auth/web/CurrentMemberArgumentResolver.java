@@ -24,7 +24,7 @@ import jakarta.servlet.http.HttpServletRequest;
  * </ul>
  *
  * <p>인증을 필터가 아니라 파라미터에서 하는 이유는, 만료된 세션 쿠키가 재발급·로그아웃 요청에도 함께 실려 오기 때문이다.
- * 필터에서 일괄 거부하면 재발급을 할 수 없다. 경로별 권한 규칙(ADMIN 등)은 #10에서 추가한다.
+ * 필터에서 일괄 거부하면 재발급을 할 수 없다. 관리자 API는 {@link CurrentMember#requireAdmin()}으로 막는다.
  *
  * <p>빈으로 등록하지 않고 {@link AuthWebConfig}가 만든다. {@code HandlerMethodArgumentResolver} 빈은 웹 계층 슬라이스
  * 테스트({@code @WebMvcTest})에도 포함되는데, 그 테스트에는 인증 빈이 없기 때문이다.

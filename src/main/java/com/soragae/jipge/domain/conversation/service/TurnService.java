@@ -22,6 +22,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.soragae.jipge.domain.auth.token.TurnTokenService;
 import com.soragae.jipge.domain.conversation.dto.CardPayload;
 import com.soragae.jipge.domain.conversation.dto.ResultPayload;
 import com.soragae.jipge.domain.conversation.dto.TurnAcceptRequest;
@@ -69,7 +70,7 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>세 처리 모두 대화 행을 잠그고 시작한다. 같은 대화의 요청이 하나씩 처리되어 메시지 순번이 겹치지 않고, 실행 중 턴
  * 검사와 턴 저장 사이에 다른 턴이 끼어들지 않는다.
  *
- * <p>M1 범위에서 하지 않는 것: 사용량 검사(#13), 턴 토큰 검사(#10), 소득·자산 암호화 저장(#18), 비회원 저장소(#12).
+ * <p>M1 범위에서 하지 않는 것: 사용량 검사(#13), 소득·자산 암호화 저장(#18), 비회원 저장소(#12).
  */
 @Service
 public class TurnService {
@@ -103,20 +104,23 @@ public class TurnService {
 
 	private final EntityManager entityManager;
 
+	private final TurnTokenService turnTokenService;
+
 	private final JsonMapper jsonMapper;
 
 	private final Clock clock;
 
 	public TurnService(ConversationRepository conversationRepository, TurnRepository turnRepository,
 			MessageRepository messageRepository, UiComponentRepository uiComponentRepository,
-			AnalysisResultRepository analysisResultRepository, EntityManager entityManager, JsonMapper jsonMapper,
-			Clock clock) {
+			AnalysisResultRepository analysisResultRepository, EntityManager entityManager,
+			TurnTokenService turnTokenService, JsonMapper jsonMapper, Clock clock) {
 		this.conversationRepository = conversationRepository;
 		this.turnRepository = turnRepository;
 		this.messageRepository = messageRepository;
 		this.uiComponentRepository = uiComponentRepository;
 		this.analysisResultRepository = analysisResultRepository;
 		this.entityManager = entityManager;
+		this.turnTokenService = turnTokenService;
 		this.jsonMapper = jsonMapper;
 		this.clock = clock;
 	}
@@ -365,10 +369,8 @@ public class TurnService {
 
 	private TurnAcceptResponse toAcceptResponse(long memberId, Conversation conversation, Turn turn,
 			Message userMessage) {
-		// TODO(#10): 턴 토큰을 서명해 발급하고 완료·실패 보고에서 검사한다. M1은 검사하지 않는 임의 값이다.
-		String turnToken = Ulids.next("", Instant.now(this.clock).toEpochMilli());
-		return new TurnAcceptResponse(turn.getId(), userMessage.getId(), turnToken, Subject.member(memberId), null,
-				conversation.getStateVersion(), this.jsonMapper.readTree(conversation.getState()),
+		return new TurnAcceptResponse(turn.getId(), userMessage.getId(),
+				this.turnTokenService.issue(turn.getId()), Subject.member(memberId), null, conversation.getStateVersion(), this.jsonMapper.readTree(conversation.getState()),
 				recentMessages(conversation.getId(), turn.getId()));
 	}
 

@@ -60,6 +60,16 @@ jipge:
     cookie:
       # __Host-·__Secure- 접두어와 Secure 속성. HTTPS에서만 저장되므로 로컬 HTTP에서는 끈다.
       secure: true
+  csrf:
+    # CSRF 이중 제출 검사(NFR-002). 운영에서 끌 수 없도록 환경 변수로 받지 않는다.
+    enforced: true
+  internal-api:
+    # FastAPI가 보내는 서비스 토큰·턴 토큰 검사. 켜져 있는데 서비스 토큰이 없으면 서버가 시작되지 않는다.
+    enforced: true
+    ai-api-token: ${INTERNAL_AI_API_TOKEN:}
+    ai-worker-token: ${INTERNAL_AI_WORKER_TOKEN:}
+    # 완료 보고 재시도와 outbox 재처리가 끝날 때까지 유효해야 한다(AI 담당과 함께 조정)
+    turn-token-ttl: 1h
 management:
   endpoint:
     health:
