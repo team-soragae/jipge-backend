@@ -15,8 +15,7 @@ import com.soragae.jipge.global.exception.CommonErrorCode;
  * <p>브라우저는 FastAPI에 세션 쿠키를 보내고, FastAPI는 그 JWT를 {@code Authorization: Bearer} 헤더로 Spring에 넘긴다.
  * FastAPI가 이미 검증했더라도 Spring은 넘겨받은 회원 ID를 믿지 않고 JWT에서 직접 꺼낸다(NFR-003).
  *
- * <p>[확인] 사용자 JWT를 싣는 헤더는 M1 연결용으로 {@code Authorization: Bearer}를 쓴다. 서비스 토큰을 붙일 때(12/24
- * 배포 전) 두 토큰의 헤더를 소민과 다시 정하고 API 명세에 적는다.
+ * <p>FastAPI 자신을 증명하는 서비스 토큰은 다른 헤더({@code X-Service-Token})로 받는다.
  */
 @Service
 public class SessionAuthenticator {

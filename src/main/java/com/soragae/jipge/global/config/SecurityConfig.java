@@ -1,9 +1,12 @@
 package com.soragae.jipge.global.config;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.annotation.web.configurers.CsrfConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
@@ -13,8 +16,10 @@ import org.springframework.security.web.context.RequestAttributeSecurityContextR
  *
  * <p>인증은 Spring이 발급하는 JWT 쿠키로 하므로(D-08) Security의 세션 기반 기본 기능은 끄고 필요한 것만 연결한다.
  * <ul>
- *   <li>권한 규칙(로그인 전용 기능 차단, 본인 리소스 확인, ADMIN)과 CSRF 이중 제출 검사는 #10에서 추가한다. 그 전까지는
- *       모든 요청을 허용하고, Security 기본 CSRF 검사(세션 토큰 방식)는 명세의 쿠키 이중 제출 방식과 달라 끈다.</li>
+ *   <li>로그인·권한은 필터가 아니라 Controller의 {@code CurrentMember} 파라미터가 확인하므로 여기서는 모든 요청을 허용한다.
+ *       만료된 세션 쿠키가 재발급·로그아웃 요청에도 실려 와서 필터에서 일괄 거부할 수 없기 때문이다.</li>
+ *   <li>CSRF 검사는 회원 인증 도메인이 {@code Customizer<CsrfConfigurer<HttpSecurity>>} 빈으로 제공한다. 이 빈이 없는
+ *       웹 계층 슬라이스 테스트에서는 명세와 다른 Security 기본 검사(세션 토큰 방식)가 켜지지 않게 끈다.</li>
  *   <li>인증 결과({@code SecurityContext})를 HTTP 세션에 저장하지 않고 요청 안에서만 쓴다. 세션에 저장하면
  *       {@code JSESSIONID}만으로 로그인 상태가 유지되어 JWT 쿠키와 별개의 인증 수단이 생기기 때문이다.</li>
  *   <li>HTTP 세션을 만들지 않는다(STATELESS). 소셜 로그인 과정의 상태도 암호화한 쿠키에 두므로 서버에 세션이 쌓이지
@@ -33,9 +38,12 @@ import org.springframework.security.web.context.RequestAttributeSecurityContextR
 public class SecurityConfig {
 
 	@Bean
-	public SecurityFilterChain securityFilterChain(HttpSecurity http) {
+	public SecurityFilterChain securityFilterChain(HttpSecurity http,
+			ObjectProvider<Customizer<CsrfConfigurer<HttpSecurity>>> csrfCustomizer) {
+		if (csrfCustomizer.getIfAvailable() == null) {
+			http.csrf(AbstractHttpConfigurer::disable);
+		}
 		http.cors(AbstractHttpConfigurer::disable)
-			.csrf(AbstractHttpConfigurer::disable)
 			.httpBasic(AbstractHttpConfigurer::disable)
 			.formLogin(AbstractHttpConfigurer::disable)
 			.logout(AbstractHttpConfigurer::disable)

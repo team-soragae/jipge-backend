@@ -17,6 +17,12 @@ jipge:
     cookie:
       # 로컬은 HTTP이므로 쿠키 접두어(__Host-, __Secure-)와 Secure 속성을 뺀다(API 명세 "로컬 개발").
       secure: false
+  csrf:
+    # 프론트엔드가 CSRF 토큰을 보내기 전까지 로컬에서는 끈다. 확인하려면 자기 .env에 CSRF_ENFORCED=true를 넣는다.
+    enforced: ${CSRF_ENFORCED:false}
+  internal-api:
+    # FastAPI가 토큰을 보내기 전까지 로컬에서는 끈다. 확인하려면 INTERNAL_API_ENFORCED=true와 서비스 토큰을 넣는다.
+    enforced: ${INTERNAL_API_ENFORCED:false}
 logging:
   level:
     org.hibernate.SQL: debug

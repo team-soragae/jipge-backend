@@ -38,4 +38,19 @@ public record CurrentMember(long memberId, MemberRole role, MemberStatus status,
 		return this;
 	}
 
+	/**
+	 * 관리자인지 확인한다. 관리자 API는 첫 줄에서 호출한다(NFR-003).
+	 *
+	 * @return 이 회원
+	 * @throws BusinessException {@link CommonErrorCode#FORBIDDEN_RESOURCE}: 관리자가 아닌 회원.
+	 *         {@link CommonErrorCode#TERMS_REQUIRED}: 약관 동의 전(PENDING) 회원
+	 */
+	public CurrentMember requireAdmin() {
+		requireActive();
+		if (this.role != MemberRole.ADMIN) {
+			throw new BusinessException(CommonErrorCode.FORBIDDEN_RESOURCE);
+		}
+		return this;
+	}
+
 }
