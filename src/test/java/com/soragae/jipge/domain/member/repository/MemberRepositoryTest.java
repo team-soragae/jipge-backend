@@ -27,6 +27,7 @@ import com.soragae.jipge.domain.member.entity.MemberStatus;
 import com.soragae.jipge.domain.member.entity.Terms;
 import com.soragae.jipge.domain.member.entity.TermsType;
 import com.soragae.jipge.global.config.JpaAuditingConfig;
+import com.soragae.jipge.global.crypto.SensitiveDataConfig;
 
 /**
  * 회원 엔티티 매핑과 Repository를 Flyway가 만든 실제 테이블에서 검증한다(jipge-infra DB 필요).
@@ -37,7 +38,7 @@ import com.soragae.jipge.global.config.JpaAuditingConfig;
  */
 @DataJpaTest(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import(JpaAuditingConfig.class)
+@Import({ JpaAuditingConfig.class, SensitiveDataConfig.class })
 class MemberRepositoryTest {
 
 	/** PostgreSQL은 마이크로초까지 저장하므로, 비교가 정확하도록 나노초 단위가 없는 시각을 사용한다. */

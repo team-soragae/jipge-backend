@@ -95,10 +95,10 @@ class ConsentFlowTest {
 	}
 
 	@Test
-	void 약관_목록은_로그인하지_않아도_필수_3종을_순서대로_준다() throws Exception {
+	void 약관_목록은_로그인하지_않아도_필수_3종과_선택_1종을_순서대로_준다() throws Exception {
 		mockMvc.perform(get("/api/v1/terms"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.length()").value(3))
+			.andExpect(jsonPath("$.length()").value(4))
 			.andExpect(jsonPath("$[0].type").value("SERVICE"))
 			.andExpect(jsonPath("$[0].required").value(true))
 			.andExpect(jsonPath("$[0].id").isNumber())
@@ -106,7 +106,10 @@ class ConsentFlowTest {
 			.andExpect(jsonPath("$[0].contentUrl").isNotEmpty())
 			.andExpect(jsonPath("$[1].type").value("PRIVACY"))
 			.andExpect(jsonPath("$[2].type").value("AGE_14"))
-			.andExpect(jsonPath("$[2].contentUrl").isEmpty());
+			.andExpect(jsonPath("$[2].contentUrl").isEmpty())
+			.andExpect(jsonPath("$[3].type").value("SENSITIVE"))
+			.andExpect(jsonPath("$[3].required").value(false))
+			.andExpect(jsonPath("$[3].contentUrl").value("/terms/sensitive"));
 	}
 
 	@Test
@@ -134,7 +137,8 @@ class ConsentFlowTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("ACTIVE"));
 		assertThat(memberConsentRepository.findTermsIdsByMemberId(memberId))
-			.containsExactlyInAnyOrderElementsOf(termsIds.values());
+			.containsExactlyInAnyOrder(termsIds.get(TermsType.SERVICE), termsIds.get(TermsType.PRIVACY),
+					termsIds.get(TermsType.AGE_14));
 	}
 
 	@Test

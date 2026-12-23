@@ -7,6 +7,7 @@ import org.jspecify.annotations.Nullable;
 import com.soragae.jipge.domain.conversation.entity.MessageRole;
 import com.soragae.jipge.domain.conversation.entity.MessageStatus;
 import com.soragae.jipge.domain.conversation.entity.UiComponentStatus;
+import com.soragae.jipge.domain.member.dto.HousingProfileSnapshot;
 
 import tools.jackson.databind.JsonNode;
 
@@ -17,13 +18,13 @@ import tools.jackson.databind.JsonNode;
  * @param userMessageId 저장한 사용자 메시지 ID
  * @param turnToken 완료·실패 보고 때 보낼 턴 토큰. [확인] M1에서는 검사하지 않는 임의 값이다.
  * @param subject 요청한 사용자
- * @param profile 판정용 주거 프로필. 주거 프로필 기능(#14) 전까지 {@code null}이다.
+ * @param profile 판정용 주거 프로필(소득·자산 원값 포함, 규칙 엔진 전용). 저장한 적이 없으면 {@code null}이다.
  * @param stateVersion 현재 조건 버전. 완료 보고의 {@code baseStateVersion}으로 돌려준다.
  * @param state 현재 대화 상태
  * @param recentMessages 최근 5턴의 메시지(오래된 순). 방금 접수한 입력은 들어 있지 않다.
  */
 public record TurnAcceptResponse(String turnId, String userMessageId, String turnToken, Subject subject,
-		@Nullable JsonNode profile, int stateVersion, JsonNode state, List<RecentMessage> recentMessages) {
+		@Nullable HousingProfileSnapshot profile, int stateVersion, JsonNode state, List<RecentMessage> recentMessages) {
 
 	/**
 	 * 요청한 사용자.

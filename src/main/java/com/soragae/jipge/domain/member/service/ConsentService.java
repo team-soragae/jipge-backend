@@ -42,6 +42,8 @@ import com.soragae.jipge.global.exception.CommonErrorCode;
  * <p>동의한 약관만 행으로 남긴다. 약관을 개정하면 새 버전 행이 생기고, 동의 기록은 동의한 버전을 가리키므로 어느 버전에
  * 동의했는지가 이력으로 남는다.
  *
+ * <p>선택 약관(민감정보)은 가입 단계와 관계없으며, 철회하면 저장한 소득·자산을 함께 지운다.
+ *
  * <p>[확인] 약관이 개정되어도 이미 가입을 마친 회원에게 다시 동의를 받지는 않는다. 재동의 정책이 정해지면 추가한다.
  */
 @Service
@@ -55,17 +57,20 @@ public class ConsentService {
 
 	private final MemberRepository memberRepository;
 
+	private final HousingProfileService housingProfileService;
+
 	private final Clock clock;
 
 	public ConsentService(TermsRepository termsRepository, MemberConsentRepository memberConsentRepository,
-			MemberRepository memberRepository, Clock clock) {
+			MemberRepository memberRepository, HousingProfileService housingProfileService, Clock clock) {
 		this.termsRepository = termsRepository;
 		this.memberConsentRepository = memberConsentRepository;
 		this.memberRepository = memberRepository;
+		this.housingProfileService = housingProfileService;
 		this.clock = clock;
 	}
 
-	/** 유형별로 지금 시행 중인 약관을 유형 순서(이용약관, 개인정보, 만 14세)로 돌려준다. */
+	/** 유형별로 지금 시행 중인 약관을 유형 순서(이용약관, 개인정보, 만 14세, 민감정보)로 돌려준다. */
 	@Transactional(readOnly = true)
 	public List<TermsResponse> getTerms() {
 		return termsInEffect().stream().map(TermsResponse::from).toList();
@@ -101,7 +106,9 @@ public class ConsentService {
 		Set<Long> agreedBefore = this.memberConsentRepository.findTermsIdsByMemberId(memberId);
 		answers.forEach((termsId, agreed) -> {
 			if (agreed && !agreedBefore.contains(termsId)) {
-				this.memberConsentRepository.save(new MemberConsent(member, inEffect.get(termsId)));
+				this.memberConsentRepository.findByMemberIdAndTermsId(memberId, termsId)
+					.ifPresentOrElse((revoked) -> revoked.agreeAgain(Instant.now(this.clock)),
+							() -> this.memberConsentRepository.save(new MemberConsent(member, inEffect.get(termsId))));
 			}
 		});
 		// 이미 가입을 마친 회원이 필수 약관에 "동의하지 않음"을 보내도 동의를 거두지 않는다. 필수 동의를 거두는 방법은 탈퇴다.
@@ -111,6 +118,36 @@ public class ConsentService {
 			return Outcome.ACTIVATED;
 		}
 		return member.isActive() ? Outcome.ALREADY_ACTIVE : Outcome.PENDING;
+	}
+
+	/**
+	 * 선택 약관 동의를 철회한다. 민감정보 동의를 철회하면 저장한 소득·자산도 지운다. 이미 철회했거나 동의한 적이 없으면
+	 * 아무것도 바꾸지 않는다.
+	 *
+	 * <p>약관이 개정되면 회원은 이전 버전에 동의해 두었는데 프론트엔드는 최신 버전의 ID를 보낼 수 있다. 그래서 같은 유형의
+	 * 유효한 동의를 모두 철회한다.
+	 *
+	 * @throws BusinessException {@link CommonErrorCode#NOT_FOUND}: 없는 약관. {@link CommonErrorCode#VALIDATION_FAILED}:
+	 *         필수 약관(필수 동의를 거두는 방법은 탈퇴다). {@link CommonErrorCode#SESSION_EXPIRED}: 세션은 남아 있는데 회원이
+	 *         없음.
+	 */
+	@Transactional
+	public void revoke(long memberId, long termsId) {
+		Terms terms = this.termsRepository.findById(termsId)
+			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+		if (terms.isRequired()) {
+			throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
+		}
+		this.memberRepository.findByIdForUpdate(memberId)
+			.orElseThrow(() -> new BusinessException(CommonErrorCode.SESSION_EXPIRED));
+		Instant now = Instant.now(this.clock);
+		List<MemberConsent> consents = this.memberConsentRepository.findActive(memberId, terms.getType());
+		consents.forEach((consent) -> consent.revoke(now));
+		if (terms.getType() == TermsType.SENSITIVE) {
+			this.housingProfileService.deleteFinancial(memberId);
+		}
+		log.info("Optional consent revoked: memberId={}, type={}, count={}", memberId, terms.getType(),
+				consents.size());
 	}
 
 	/** 유형마다 한 건만 남긴다. 시행 시각이 같은 버전이 둘이면 나중에 추가된 행을 쓴다. */

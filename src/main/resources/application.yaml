@@ -70,6 +70,11 @@ jipge:
     ai-worker-token: ${INTERNAL_AI_WORKER_TOKEN:}
     # 완료 보고 재시도와 outbox 재처리가 끝날 때까지 유효해야 한다(AI 담당과 함께 조정)
     turn-token-ttl: 1h
+  sensitive-data:
+    # 소득·자산(주거 프로필, 대화 조건)을 암호화하는 AES-256 키. 운영은 필수이며, 없으면 서버가 시작되지 않는다.
+    # 저장한 값을 읽는 데 계속 필요하므로 바꾸거나 잃어버리면 안 된다.
+    encryption-key: ${DATA_ENCRYPTION_KEY:}
+    development-key-allowed: false
 management:
   endpoint:
     health:

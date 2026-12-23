@@ -49,8 +49,10 @@ import com.soragae.jipge.domain.conversation.repository.ConversationRepository;
 import com.soragae.jipge.domain.conversation.repository.MessageRepository;
 import com.soragae.jipge.domain.conversation.repository.TurnRepository;
 import com.soragae.jipge.domain.conversation.repository.UiComponentRepository;
+import com.soragae.jipge.domain.conversation.support.ConversationStateCodec;
 import com.soragae.jipge.domain.conversation.support.ConversationStates;
 import com.soragae.jipge.domain.conversation.support.Ulids;
+import com.soragae.jipge.domain.member.service.HousingProfileService;
 import com.soragae.jipge.global.exception.BusinessException;
 import com.soragae.jipge.global.exception.CommonErrorCode;
 
@@ -70,7 +72,7 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>세 처리 모두 대화 행을 잠그고 시작한다. 같은 대화의 요청이 하나씩 처리되어 메시지 순번이 겹치지 않고, 실행 중 턴
  * 검사와 턴 저장 사이에 다른 턴이 끼어들지 않는다.
  *
- * <p>M1 범위에서 하지 않는 것: 사용량 검사(#13), 소득·자산 암호화 저장(#18), 비회원 저장소(#12).
+ * <p>M1 범위에서 하지 않는 것: 사용량 검사(#13), 비회원 저장소(#12).
  */
 @Service
 public class TurnService {
@@ -106,6 +108,10 @@ public class TurnService {
 
 	private final TurnTokenService turnTokenService;
 
+	private final HousingProfileService housingProfileService;
+
+	private final ConversationStateCodec stateCodec;
+
 	private final JsonMapper jsonMapper;
 
 	private final Clock clock;
@@ -113,7 +119,8 @@ public class TurnService {
 	public TurnService(ConversationRepository conversationRepository, TurnRepository turnRepository,
 			MessageRepository messageRepository, UiComponentRepository uiComponentRepository,
 			AnalysisResultRepository analysisResultRepository, EntityManager entityManager,
-			TurnTokenService turnTokenService, JsonMapper jsonMapper, Clock clock) {
+			TurnTokenService turnTokenService, HousingProfileService housingProfileService,
+			ConversationStateCodec stateCodec, JsonMapper jsonMapper, Clock clock) {
 		this.conversationRepository = conversationRepository;
 		this.turnRepository = turnRepository;
 		this.messageRepository = messageRepository;
@@ -121,6 +128,8 @@ public class TurnService {
 		this.analysisResultRepository = analysisResultRepository;
 		this.entityManager = entityManager;
 		this.turnTokenService = turnTokenService;
+		this.housingProfileService = housingProfileService;
+		this.stateCodec = stateCodec;
 		this.jsonMapper = jsonMapper;
 		this.clock = clock;
 	}
@@ -202,8 +211,8 @@ public class TurnService {
 		if (request.baseStateVersion() != conversation.getStateVersion()) {
 			throw new BusinessException(ConversationErrorCode.STATE_VERSION_CONFLICT);
 		}
-		String stateJson = this.jsonMapper.writeValueAsString(request.state());
-		String violation = ConversationStates.findViolation(request.state(), stateJson);
+		String violation = ConversationStates.findViolation(request.state(),
+				this.jsonMapper.writeValueAsString(request.state()));
 		if (violation != null) {
 			log.warn("Turn completion rejected: turnId={}, reason={}", turnId, violation);
 			throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
@@ -214,10 +223,9 @@ public class TurnService {
 		saveResultsAndCards(conversation, turn, assistantMessage, request.results(), request.components(),
 				request.supersedes(), now);
 
-		// TODO(#18): conditions.income.*·conditions.asset.*는 암호화해 저장한다. M1 목업은 조건이 비어 있다.
 		boolean conditionsChanged = ConversationStates
-			.conditionsChanged(this.jsonMapper.readTree(conversation.getState()), request.state());
-		conversation.updateState(stateJson,
+			.conditionsChanged(this.stateCodec.decode(conversation.getId(), conversation.getState()), request.state());
+		conversation.updateState(this.stateCodec.encode(conversation.getId(), request.state()),
 				Objects.requireNonNullElse(request.stateSchemaVersion(), conversation.getStateSchemaVersion()),
 				conditionsChanged);
 		conversation.touch(now);
@@ -370,7 +378,9 @@ public class TurnService {
 	private TurnAcceptResponse toAcceptResponse(long memberId, Conversation conversation, Turn turn,
 			Message userMessage) {
 		return new TurnAcceptResponse(turn.getId(), userMessage.getId(),
-				this.turnTokenService.issue(turn.getId()), Subject.member(memberId), null, conversation.getStateVersion(), this.jsonMapper.readTree(conversation.getState()),
+				this.turnTokenService.issue(turn.getId()), Subject.member(memberId),
+				this.housingProfileService.findSnapshot(memberId).orElse(null), conversation.getStateVersion(),
+				this.stateCodec.decode(conversation.getId(), conversation.getState()),
 				recentMessages(conversation.getId(), turn.getId()));
 	}
 

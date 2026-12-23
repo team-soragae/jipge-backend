@@ -8,6 +8,8 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * 대화 상태({@code conversations.state})의 초기값과 검사 규칙(상태 설계서 3절).
@@ -15,10 +17,6 @@ import tools.jackson.databind.JsonNode;
  * <p>Spring은 형식(JSON 객체), 최상위 키, 크기만 검사한다. 안쪽 필드와 타입은 FastAPI가 책임진다.
  */
 public final class ConversationStates {
-
-	/** 새 대화의 상태. 최상위 키 5개를 모두 채운다. */
-	public static final String INITIAL = """
-			{"conditions":{},"shownResults":[],"pendingQuestion":null,"summary":null,"profileSaveAsked":[]}""";
 
 	/** {@code state}의 크기 상한(32KB). */
 	public static final int MAX_BYTES = 32 * 1024;
@@ -29,6 +27,21 @@ public final class ConversationStates {
 			"summary", "profileSaveAsked");
 
 	private ConversationStates() {
+	}
+
+	/**
+	 * 새 대화의 상태를 만든다. 최상위 키 5개를 모두 채운다.
+	 *
+	 * @param conditions 초기 조건. 주거 프로필이 없으면 빈 객체다.
+	 */
+	public static ObjectNode initial(ObjectNode conditions) {
+		ObjectNode state = JsonNodeFactory.instance.objectNode();
+		state.set(CONDITIONS_KEY, conditions);
+		state.putArray("shownResults");
+		state.putNull("pendingQuestion");
+		state.putNull("summary");
+		state.putArray("profileSaveAsked");
+		return state;
 	}
 
 	/**

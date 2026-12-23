@@ -36,7 +36,8 @@ public class ConversationController {
 		this.conversationService = conversationService;
 	}
 
-	@Operation(summary = "새 대화", description = "조건이 비어 있는 새 대화를 만든다. 질문은 FastAPI의 턴 API로 보낸다.")
+	@Operation(summary = "새 대화", description = "새 대화를 만든다. 주거 프로필이 있으면 초기 조건으로 채운다. "
+			+ "질문은 FastAPI의 턴 API로 보낸다.")
 	@ApiResponse(responseCode = "201", description = "대화 생성")
 	@ApiResponse(responseCode = "401", description = "LOGIN_REQUIRED, SESSION_EXPIRED")
 	@ApiResponse(responseCode = "403", description = "TERMS_REQUIRED: 약관 동의 전 회원")

@@ -16,7 +16,8 @@ import jakarta.persistence.Table;
 /**
  * 회원 대화와 대화 상태({@code conversations}). 대화 상태({@code state})는 채팅과 카드가 함께 쓰는 조건이다(D-35).
  *
- * <p>{@code state}는 JSON 문자열 그대로 보관한다. 형식은 상태 설계서 v1.0을 따르며 안쪽 필드는 FastAPI가 책임진다.
+ * <p>{@code state}는 저장 형식 그대로 보관한다. 소득·자산은 암호화되어 있으므로
+ * {@link com.soragae.jipge.domain.conversation.support.ConversationStateCodec}으로 되돌려 읽는다. 형식은 상태 설계서 v1.0을 따르며 안쪽 필드는 FastAPI가 책임진다.
  * 조건({@code state.conditions})이 바뀔 때만 {@code stateVersion}을 올린다.
  */
 @Entity
@@ -63,7 +64,7 @@ public class Conversation extends AssignedIdEntity {
 	/**
 	 * 새 대화를 만든다. 조건 버전은 0에서 시작한다.
 	 *
-	 * @param state 초기 대화 상태(JSON 문자열)
+	 * @param state 초기 대화 상태(저장 형식)
 	 */
 	public Conversation(String id, long memberId, String state, Instant now) {
 		this.id = id;
@@ -79,6 +80,7 @@ public class Conversation extends AssignedIdEntity {
 	/**
 	 * 턴 완료 보고의 대화 상태를 저장한다.
 	 *
+	 * @param state 새 대화 상태(저장 형식)
 	 * @param conditionsChanged 조건이 실제로 바뀌었는지. 바뀌었을 때만 조건 버전을 1 올린다(상태 설계서 4.1절).
 	 */
 	public void updateState(String state, int stateSchemaVersion, boolean conditionsChanged) {

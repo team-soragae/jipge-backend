@@ -147,6 +147,16 @@ class InternalTokenFlowTest {
 	}
 
 	@Test
+	void 프로필_조회는_API_서버_토큰이_필요하다() throws Exception {
+		loginActiveMember();
+		String path = "/internal/v1/members/" + createdMemberIds.getLast() + "/profile";
+
+		expectForbidden(mockMvc.perform(get(path)));
+		expectForbidden(mockMvc.perform(get(path).header(ServiceTokenInterceptor.HEADER, WORKER_TOKEN)));
+		mockMvc.perform(get(path).header(ServiceTokenInterceptor.HEADER, API_TOKEN)).andExpect(status().isOk());
+	}
+
+	@Test
 	void JWK_Set은_토큰_없이_조회한다() throws Exception {
 		mockMvc.perform(get("/internal/v1/jwks")).andExpect(status().isOk());
 	}
