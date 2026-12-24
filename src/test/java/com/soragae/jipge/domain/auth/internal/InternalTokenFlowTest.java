@@ -1,5 +1,6 @@
 package com.soragae.jipge.domain.auth.internal;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -26,6 +27,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 import com.soragae.jipge.domain.auth.service.AuthSessionService;
 import com.soragae.jipge.domain.auth.token.DeviceSessionStore;
+import com.soragae.jipge.domain.auth.token.RunTokenService;
 import com.soragae.jipge.domain.auth.token.TurnTokenService;
 import com.soragae.jipge.domain.member.dto.LoginMember;
 import com.soragae.jipge.domain.member.dto.SocialAccount;
@@ -35,11 +37,12 @@ import com.soragae.jipge.domain.member.entity.MemberStatus;
 import com.soragae.jipge.domain.member.repository.MemberRepository;
 import com.soragae.jipge.domain.member.service.MemberRegistrationService;
 
+import jakarta.servlet.http.Cookie;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 내부 API 토큰 검사를 켠 상태에서 턴 접수·완료·실패 보고를 실제 필터 체인으로 검증한다(jipge-infra DB·Valkey 필요).
+ * 내부 API 토큰 검사를 켠 상태에서 턴과 실행의 접수·완료 보고를 실제 필터 체인으로 검증한다(jipge-infra DB·Valkey 필요).
  */
 @SpringBootTest(properties = { "jipge.internal-api.enforced=true",
 		"jipge.internal-api.ai-api-token=" + InternalTokenFlowTest.API_TOKEN,
@@ -147,6 +150,70 @@ class InternalTokenFlowTest {
 	}
 
 	@Test
+	void 실행을_접수하고_실행_토큰으로_결과를_저장한다() throws Exception {
+		// given
+		String jwt = loginActiveMember();
+
+		// when
+		JsonNode run = accepted(acceptRun(jwt, API_TOKEN));
+
+		// then
+		assertThat(run.at("/subject/type").asString()).isEqualTo("MEMBER");
+		assertThat(run.at("/subject/id").asString()).isEqualTo(createdMemberIds.getLast().toString());
+		String resultId = newResultId();
+		completeRun(run.get("subject"), resultId, run.get("runToken").asString()).andExpect(status().isCreated())
+			.andExpect(jsonPath("$.resultIds[0]").value(resultId));
+	}
+
+	@Test
+	void 실행_도중_로그아웃해도_결과를_저장한다() throws Exception {
+		// given
+		String jwt = loginActiveMember();
+		JsonNode run = accepted(acceptRun(jwt, API_TOKEN));
+
+		// when: 세션이 끝나 새 실행은 접수할 수 없다
+		deviceSessionStore.deleteAll(createdMemberIds.getLast());
+		acceptRun(jwt, API_TOKEN).andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("SESSION_EXPIRED"));
+
+		// then
+		completeRun(run.get("subject"), newResultId(), run.get("runToken").asString()).andExpect(status().isCreated());
+	}
+
+	@Test
+	void 실행_접수는_API_서버_토큰과_동의를_마친_회원의_JWT가_필요하다() throws Exception {
+		// given
+		String jwt = loginActiveMember();
+
+		// when & then
+		expectForbidden(acceptRun(jwt, null));
+		expectForbidden(acceptRun(jwt, WORKER_TOKEN));
+		acceptRun(null, API_TOKEN).andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("LOGIN_REQUIRED"));
+		acceptRun(login(MemberStatus.PENDING), API_TOKEN).andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("TERMS_REQUIRED"));
+	}
+
+	@Test
+	void 실행_토큰이_없거나_다른_회원의_토큰이면_결과를_저장하지_않는다() throws Exception {
+		// given
+		String otherJwt = loginActiveMember();
+		String otherToken = accepted(acceptRun(otherJwt, API_TOKEN)).get("runToken").asString();
+		String jwt = loginActiveMember();
+		JsonNode run = accepted(acceptRun(jwt, API_TOKEN));
+		String turnToken = accepted(accept(createConversation(jwt), jwt, API_TOKEN)).get("turnToken").asString();
+		String resultId = newResultId();
+
+		// when & then
+		expectForbidden(completeRun(run.get("subject"), resultId, null));
+		expectForbidden(completeRun(run.get("subject"), resultId, otherToken));
+		expectForbidden(completeRun(run.get("subject"), resultId, turnToken));
+		expectForbidden(completeRun(run.get("subject"), resultId, jwt));
+		mockMvc.perform(get("/api/v1/results/{id}", resultId).cookie(sessionCookie(jwt)))
+			.andExpect(status().isNotFound());
+	}
+
+	@Test
 	void 프로필_조회는_API_서버_토큰이_필요하다() throws Exception {
 		loginActiveMember();
 		String path = "/internal/v1/members/" + createdMemberIds.getLast() + "/profile";
@@ -180,6 +247,27 @@ class InternalTokenFlowTest {
 		return mockMvc.perform(withHeader(request, TurnTokenService.HEADER, turnToken));
 	}
 
+	private ResultActions acceptRun(@Nullable String jwt, @Nullable String serviceToken) throws Exception {
+		MockHttpServletRequestBuilder request = post("/internal/v1/runs");
+		withHeader(request, HttpHeaders.AUTHORIZATION, (jwt == null) ? null : "Bearer " + jwt);
+		return mockMvc.perform(withHeader(request, ServiceTokenInterceptor.HEADER, serviceToken));
+	}
+
+	private ResultActions completeRun(JsonNode subject, String resultId, @Nullable String runToken) throws Exception {
+		MockHttpServletRequestBuilder request = json(post("/internal/v1/runs/complete"), """
+				{"subject":%s,"results":[{"resultId":"%s","tool":"recommend_regions","input":{},"output":{}}]}"""
+			.formatted(subject, resultId)).header(ServiceTokenInterceptor.HEADER, WORKER_TOKEN);
+		return mockMvc.perform(withHeader(request, RunTokenService.HEADER, runToken));
+	}
+
+	private static String newResultId() {
+		return "res_" + UUID.randomUUID().toString().replace("-", "").substring(0, 26).toUpperCase();
+	}
+
+	private static Cookie sessionCookie(String jwt) {
+		return new Cookie("__Host-session", jwt);
+	}
+
 	private static MockHttpServletRequestBuilder withHeader(MockHttpServletRequestBuilder request, String name,
 			@Nullable String value) {
 		return (value == null) ? request : request.header(name, value);
@@ -196,22 +284,28 @@ class InternalTokenFlowTest {
 
 	private String createConversation(String jwt) throws Exception {
 		return accepted(mockMvc
-			.perform(post("/api/v1/conversations").cookie(new jakarta.servlet.http.Cookie("__Host-session", jwt))))
+			.perform(post("/api/v1/conversations").cookie(sessionCookie(jwt))))
 			.get("conversationId")
 			.asString();
 	}
 
 	/** 합성 계정으로 로그인하고 세션 JWT를 돌려준다. */
 	private String loginActiveMember() {
+		return login(MemberStatus.ACTIVE);
+	}
+
+	private String login(MemberStatus status) {
 		LoginMember registered = memberRegistrationService.register(new SocialAccount(AuthProvider.GOOGLE,
 				"internal-token-test-" + UUID.randomUUID(), "집게 테스트", null, null));
 		createdMemberIds.add(registered.memberId());
-		Member member = memberRepository.findById(registered.memberId()).orElseThrow();
-		member.activate();
-		memberRepository.save(member);
+		if (status == MemberStatus.ACTIVE) {
+			Member member = memberRepository.findById(registered.memberId()).orElseThrow();
+			member.activate();
+			memberRepository.save(member);
+		}
 		MockHttpServletResponse response = new MockHttpServletResponse();
 		authSessionService.start(new MockHttpServletRequest(), response, registered.memberId(), registered.role(),
-				MemberStatus.ACTIVE);
+				status);
 		return Objects.requireNonNull(response.getCookie("__Host-session")).getValue();
 	}
 

@@ -65,7 +65,7 @@ class TurnTokenServiceTest {
 				new AuthProperties.Refresh(Duration.ofDays(14), Duration.ofSeconds(30), Duration.ofDays(30), 5),
 				new AuthProperties.Cookie(true));
 		return new TurnTokenService(key, auth,
-				new InternalApiProperties(enforced, "a".repeat(32), "b".repeat(32), TTL),
+				new InternalApiProperties(enforced, "a".repeat(32), "b".repeat(32), TTL, TTL),
 				Clock.fixed(now, ZoneOffset.UTC));
 	}
 

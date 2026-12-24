@@ -35,7 +35,7 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>탭 실행은 대화와 턴이 없으므로 결과만 저장한다({@code source = TAB}). 위험분석이면 이력 목록용 요약도 같은
  * 트랜잭션으로 저장한다. 같은 보고가 다시 오면(재시도) 이미 저장한 것은 건너뛰고 같은 응답을 준다.
  *
- * <p>M1 범위에서 하지 않는 것: 실행 토큰 검사(#10), 비회원 결과 저장(#12).
+ * <p>M1 범위에서 하지 않는 것: 비회원 결과 저장(#12).
  */
 @Service
 public class RunService {
@@ -67,7 +67,7 @@ public class RunService {
 	/**
 	 * 실행 완료 보고를 저장한다.
 	 *
-	 * <p>[확인] {@code subject}의 회원 ID를 그대로 믿는다. 실행 토큰 검사를 붙이면(#10) 토큰에 담긴 사용자와 비교한다.
+	 * <p>{@code subject}가 실행을 접수한 사용자인지는 호출하는 쪽이 실행 토큰으로 먼저 확인한다.
 	 *
 	 * <p>[확인] {@code components[]}는 저장하지 않는다. 카드({@code ui_components})는 대화와 메시지에 딸린 행이라 탭
 	 * 실행에는 붙일 곳이 없고, 대화에서 시작한 위험분석({@code conversationId} 있음)의 카드를 어느 메시지·턴에 붙일지는
