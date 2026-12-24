@@ -64,12 +64,14 @@ jipge:
     # CSRF 이중 제출 검사(NFR-002). 운영에서 끌 수 없도록 환경 변수로 받지 않는다.
     enforced: true
   internal-api:
-    # FastAPI가 보내는 서비스 토큰·턴 토큰 검사. 켜져 있는데 서비스 토큰이 없으면 서버가 시작되지 않는다.
+    # FastAPI가 보내는 서비스 토큰·턴 토큰·실행 토큰 검사. 켜져 있는데 서비스 토큰이 없으면 서버가 시작되지 않는다.
     enforced: true
     ai-api-token: ${INTERNAL_AI_API_TOKEN:}
     ai-worker-token: ${INTERNAL_AI_WORKER_TOKEN:}
     # 완료 보고 재시도와 outbox 재처리가 끝날 때까지 유효해야 한다(AI 담당과 함께 조정)
     turn-token-ttl: 1h
+    # 탭 실행·위험분석이 끝나고 완료 보고를 재시도할 때까지 유효해야 한다(AI 담당과 함께 조정)
+    run-token-ttl: 1h
   sensitive-data:
     # 소득·자산(주거 프로필, 대화 조건)을 암호화하는 AES-256 키. 운영은 필수이며, 없으면 서버가 시작되지 않는다.
     # 저장한 값을 읽는 데 계속 필요하므로 바꾸거나 잃어버리면 안 된다.
