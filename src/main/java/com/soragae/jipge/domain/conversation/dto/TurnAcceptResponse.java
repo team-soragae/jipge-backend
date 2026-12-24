@@ -16,7 +16,7 @@ import tools.jackson.databind.JsonNode;
  *
  * @param turnId 턴 ID({@code t_} + ULID)
  * @param userMessageId 저장한 사용자 메시지 ID
- * @param turnToken 완료·실패 보고 때 보낼 턴 토큰. [확인] M1에서는 검사하지 않는 임의 값이다.
+ * @param turnToken 이 턴의 완료·실패 보고 때 {@code X-Turn-Token} 헤더로 돌려받아 검사하는 턴 토큰
  * @param subject 요청한 사용자
  * @param profile 판정용 주거 프로필(소득·자산 원값 포함, 규칙 엔진 전용). 저장한 적이 없으면 {@code null}이다.
  * @param stateVersion 현재 조건 버전. 완료 보고의 {@code baseStateVersion}으로 돌려준다.
