@@ -27,6 +27,7 @@ import com.soragae.jipge.domain.member.entity.MemberProfile;
 import com.soragae.jipge.domain.member.entity.MemberStatus;
 import com.soragae.jipge.domain.member.repository.MemberProfileRepository;
 import com.soragae.jipge.global.config.JpaAuditingConfig;
+import com.soragae.jipge.global.crypto.SensitiveDataConfig;
 
 /**
  * {@link MemberRegistrationService}의 소셜 계정 조회·자동 가입을 실제 테이블에서 검증한다(jipge-infra DB 필요).
@@ -34,7 +35,7 @@ import com.soragae.jipge.global.config.JpaAuditingConfig;
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({ MemberRegistrationService.class, JpaAuditingConfig.class })
+@Import({ MemberRegistrationService.class, JpaAuditingConfig.class, SensitiveDataConfig.class })
 class MemberRegistrationServiceTest {
 
 	private static final String GOOGLE_SUB = "test-google-sub-2222";

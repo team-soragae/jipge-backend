@@ -18,6 +18,7 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import com.soragae.jipge.global.config.JpaAuditingConfig;
+import com.soragae.jipge.global.crypto.SensitiveDataConfig;
 import com.soragae.jipgetest.entity.AuditTestEntity;
 
 /**
@@ -28,7 +29,7 @@ import com.soragae.jipgetest.entity.AuditTestEntity;
  */
 @DataJpaTest(properties = "spring.jpa.hibernate.ddl-auto=create-drop")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({ JpaAuditingConfig.class, BaseTimeEntityTest.TestEntityScanConfig.class })
+@Import({ JpaAuditingConfig.class, SensitiveDataConfig.class, BaseTimeEntityTest.TestEntityScanConfig.class })
 class BaseTimeEntityTest {
 
 	/** PostgreSQL은 마이크로초까지 저장하므로, 비교가 정확하도록 나노초 단위가 없는 시각을 사용한다. */

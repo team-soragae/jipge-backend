@@ -23,12 +23,16 @@ import com.soragae.jipge.domain.conversation.entity.UiComponent;
 import com.soragae.jipge.domain.conversation.repository.ConversationRepository;
 import com.soragae.jipge.domain.conversation.repository.MessageRepository;
 import com.soragae.jipge.domain.conversation.repository.UiComponentRepository;
+import com.soragae.jipge.domain.conversation.support.ConversationStateCodec;
 import com.soragae.jipge.domain.conversation.support.ConversationStates;
+import com.soragae.jipge.domain.conversation.support.InitialConditions;
 import com.soragae.jipge.domain.conversation.support.Ulids;
+import com.soragae.jipge.domain.member.service.HousingProfileService;
 import com.soragae.jipge.global.exception.BusinessException;
 import com.soragae.jipge.global.exception.CommonErrorCode;
 
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * 회원의 대화를 만들고 기록을 조회한다(REQ-012, REQ-019).
@@ -49,31 +53,40 @@ public class ConversationService {
 
 	private final UiComponentRepository uiComponentRepository;
 
+	private final HousingProfileService housingProfileService;
+
+	private final ConversationStateCodec stateCodec;
+
 	private final JsonMapper jsonMapper;
 
 	private final Clock clock;
 
 	public ConversationService(ConversationRepository conversationRepository, MessageRepository messageRepository,
-			UiComponentRepository uiComponentRepository, JsonMapper jsonMapper, Clock clock) {
+			UiComponentRepository uiComponentRepository, HousingProfileService housingProfileService,
+			ConversationStateCodec stateCodec, JsonMapper jsonMapper, Clock clock) {
 		this.conversationRepository = conversationRepository;
 		this.messageRepository = messageRepository;
 		this.uiComponentRepository = uiComponentRepository;
+		this.housingProfileService = housingProfileService;
+		this.stateCodec = stateCodec;
 		this.jsonMapper = jsonMapper;
 		this.clock = clock;
 	}
 
 	/**
-	 * 새 대화를 만든다. 조건이 비어 있는 상태로 시작한다.
-	 *
-	 * <p>주거 프로필로 초기 조건을 채우는 일은 주거 프로필 기능(#14)에서 추가한다.
+	 * 새 대화를 만든다. 주거 프로필이 있으면 초기 조건으로 채운다(REQ-015). 이후 대화에서 조건을 바꿔도 프로필은 그대로다.
 	 */
 	@Transactional
 	public ConversationCreatedResponse create(long memberId) {
 		Instant now = Instant.now(this.clock);
-		Conversation conversation = this.conversationRepository.save(new Conversation(
-				Ulids.next(Ulids.CONVERSATION_PREFIX, now.toEpochMilli()), memberId, ConversationStates.INITIAL, now));
-		return new ConversationCreatedResponse(conversation.getId(),
-				this.jsonMapper.readTree(conversation.getState()), conversation.getStateVersion());
+		String conversationId = Ulids.next(Ulids.CONVERSATION_PREFIX, now.toEpochMilli());
+		ObjectNode conditions = this.housingProfileService.findSnapshot(memberId)
+			.map(InitialConditions::from)
+			.orElseGet(this.jsonMapper::createObjectNode);
+		ObjectNode state = ConversationStates.initial(conditions);
+		Conversation conversation = this.conversationRepository.save(new Conversation(conversationId, memberId,
+				this.stateCodec.encode(conversationId, state), now));
+		return new ConversationCreatedResponse(conversationId, state, conversation.getStateVersion());
 	}
 
 	/**

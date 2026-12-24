@@ -51,6 +51,8 @@ tasks.named('test') {
 	// 토큰·CSRF 검사는 전용 테스트(InternalTokenFlowTest, CsrfFlowTest)에서 켜고, 나머지 테스트는 기능만 확인한다.
 	systemProperty 'jipge.internal-api.enforced', 'false'
 	systemProperty 'jipge.csrf.enforced', 'false'
+	// 테스트는 소득·자산 암호화 키(DATA_ENCRYPTION_KEY) 없이 공개된 개발용 키로 동작한다.
+	systemProperty 'jipge.sensitive-data.development-key-allowed', 'true'
 	// 설정이 다른 테스트마다 연결 풀이 따로 생긴다. 기본값(10)이면 로컬 앱과 함께 DB 연결 한도(100)를 넘을 수 있다.
 	systemProperty 'spring.datasource.hikari.maximum-pool-size', '4'
 }

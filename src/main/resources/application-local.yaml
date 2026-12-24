@@ -23,6 +23,9 @@ jipge:
   internal-api:
     # FastAPI가 토큰을 보내기 전까지 로컬에서는 끈다. 확인하려면 INTERNAL_API_ENFORCED=true와 서비스 토큰을 넣는다.
     enforced: ${INTERNAL_API_ENFORCED:false}
+  sensitive-data:
+    # DATA_ENCRYPTION_KEY가 없으면 코드에 공개된 개발용 키를 쓴다. 실제 개인정보는 넣지 않는다.
+    development-key-allowed: true
 logging:
   level:
     org.hibernate.SQL: debug
