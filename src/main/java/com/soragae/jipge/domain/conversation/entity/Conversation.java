@@ -91,6 +91,21 @@ public class Conversation extends AssignedIdEntity {
 		}
 	}
 
+	/** 제목이 아직 없을 때만 붙인다. 첫 질문으로 만든 제목을 이후 질문이 바꾸지 않는다(REQ-060). */
+	public void assignTitleIfAbsent(String title) {
+		if (this.title == null) {
+			this.title = title;
+		}
+	}
+
+	/**
+	 * 대화를 삭제한 것으로 표시한다. 목록·조회·턴 접수에서 바로 빠지고, 행은 7일 뒤 배치가 지운다(테이블 정의서 7절).
+	 */
+	public void delete(Instant now) {
+		this.status = ConversationStatus.DELETED;
+		this.deletedAt = now;
+	}
+
 	/** 메시지가 추가된 시각을 기록한다. 대화 목록 정렬에 쓴다. */
 	public void touch(Instant now) {
 		this.lastMessageAt = now;

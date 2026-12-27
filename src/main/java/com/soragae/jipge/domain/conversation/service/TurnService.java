@@ -51,6 +51,7 @@ import com.soragae.jipge.domain.conversation.repository.TurnRepository;
 import com.soragae.jipge.domain.conversation.repository.UiComponentRepository;
 import com.soragae.jipge.domain.conversation.support.ConversationStateCodec;
 import com.soragae.jipge.domain.conversation.support.ConversationStates;
+import com.soragae.jipge.domain.conversation.support.ConversationTitles;
 import com.soragae.jipge.domain.conversation.support.Ulids;
 import com.soragae.jipge.domain.member.service.HousingProfileService;
 import com.soragae.jipge.global.exception.BusinessException;
@@ -173,6 +174,9 @@ public class TurnService {
 					this.messageRepository.findMaxSeq(conversationId) + 1, MessageRole.USER, input.text(),
 					input.payload() == null ? null : this.jsonMapper.writeValueAsString(input.payload()),
 					MessageStatus.COMPLETE, now));
+		if (input.type() == TurnInputType.MESSAGE) {
+			conversation.assignTitleIfAbsent(ConversationTitles.from(input.text()));
+		}
 		conversation.touch(now);
 		log.info("Turn accepted: turnId={}, conversationId={}, inputType={}", turn.getId(), conversationId,
 				input.type());

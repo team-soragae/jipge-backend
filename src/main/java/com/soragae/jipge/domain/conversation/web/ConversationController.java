@@ -2,6 +2,7 @@ package com.soragae.jipge.domain.conversation.web;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -12,6 +13,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.soragae.jipge.domain.auth.web.CurrentMember;
 import com.soragae.jipge.domain.conversation.dto.ConversationCreatedResponse;
+import com.soragae.jipge.domain.conversation.dto.ConversationDetailResponse;
+import com.soragae.jipge.domain.conversation.dto.ConversationListResponse;
 import com.soragae.jipge.domain.conversation.dto.MessagesResponse;
 import com.soragae.jipge.domain.conversation.service.ConversationService;
 import com.soragae.jipge.global.exception.BusinessException;
@@ -45,6 +48,47 @@ public class ConversationController {
 	@ResponseStatus(HttpStatus.CREATED)
 	public ConversationCreatedResponse create(@Parameter(hidden = true) CurrentMember member) {
 		return this.conversationService.create(member.requireActive().memberId());
+	}
+
+	@Operation(summary = "대화 목록",
+			description = "내 대화를 마지막 메시지가 최근인 순으로 조회한다. 제목은 첫 질문으로 만들며, 아직 질문하지 않은 대화는 "
+					+ "null이다. nextCursor가 있으면 그 값을 cursor로 보내 다음 쪽을 읽는다.")
+	@ApiResponse(responseCode = "200", description = "대화 목록")
+	@ApiResponse(responseCode = "401", description = "LOGIN_REQUIRED, SESSION_EXPIRED")
+	@ApiResponse(responseCode = "403", description = "TERMS_REQUIRED: 약관 동의 전 회원")
+	@ApiResponse(responseCode = "422", description = "VALIDATION_FAILED: size 범위 오류, 잘못된 cursor")
+	@GetMapping
+	public ConversationListResponse list(@Parameter(hidden = true) CurrentMember member,
+			@Parameter(description = "앞 쪽 응답의 nextCursor") @RequestParam(required = false) @Nullable String cursor,
+			@Parameter(description = "조회할 개수(1~100)") @RequestParam(
+					defaultValue = "" + ConversationService.DEFAULT_LIST_SIZE) int size) {
+		if (size < 1 || size > ConversationService.MAX_LIST_SIZE) {
+			throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
+		}
+		return this.conversationService.list(member.requireActive().memberId(), cursor, size);
+	}
+
+	@Operation(summary = "대화 상세", description = "대화의 제목과 현재 조건(state), 조건 버전을 조회한다. 목록에서 고른 대화를 "
+			+ "이어서 할 때 쓴다.")
+	@ApiResponse(responseCode = "200", description = "대화 상세")
+	@ApiResponse(responseCode = "401", description = "LOGIN_REQUIRED, SESSION_EXPIRED")
+	@ApiResponse(responseCode = "403", description = "FORBIDDEN_RESOURCE: 다른 회원의 대화. TERMS_REQUIRED: 약관 동의 전 회원")
+	@ApiResponse(responseCode = "404", description = "NOT_FOUND: 없거나 삭제된 대화")
+	@GetMapping("/{conversationId}")
+	public ConversationDetailResponse detail(@Parameter(hidden = true) CurrentMember member,
+			@PathVariable String conversationId) {
+		return this.conversationService.get(member.requireActive().memberId(), conversationId);
+	}
+
+	@Operation(summary = "대화 삭제", description = "대화를 삭제한다. 그 대화의 카드를 고정한 핀도 함께 지운다. 복구할 수 없다.")
+	@ApiResponse(responseCode = "204", description = "삭제 완료")
+	@ApiResponse(responseCode = "401", description = "LOGIN_REQUIRED, SESSION_EXPIRED")
+	@ApiResponse(responseCode = "403", description = "FORBIDDEN_RESOURCE: 다른 회원의 대화. TERMS_REQUIRED: 약관 동의 전 회원")
+	@ApiResponse(responseCode = "404", description = "NOT_FOUND: 없거나 이미 삭제된 대화")
+	@DeleteMapping("/{conversationId}")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void delete(@Parameter(hidden = true) CurrentMember member, @PathVariable String conversationId) {
+		this.conversationService.delete(member.requireActive().memberId(), conversationId);
 	}
 
 	@Operation(summary = "대화 기록",
