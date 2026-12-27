@@ -9,20 +9,27 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.soragae.jipge.domain.conversation.dto.ConversationCreatedResponse;
+import com.soragae.jipge.domain.conversation.dto.ConversationDetailResponse;
+import com.soragae.jipge.domain.conversation.dto.ConversationListResponse;
 import com.soragae.jipge.domain.conversation.dto.MessagesResponse;
 import com.soragae.jipge.domain.conversation.dto.MessagesResponse.ComponentItem;
 import com.soragae.jipge.domain.conversation.dto.MessagesResponse.MessageItem;
 import com.soragae.jipge.domain.conversation.entity.Conversation;
+import com.soragae.jipge.domain.conversation.entity.ConversationStatus;
 import com.soragae.jipge.domain.conversation.entity.Message;
 import com.soragae.jipge.domain.conversation.entity.UiComponent;
 import com.soragae.jipge.domain.conversation.repository.ConversationRepository;
 import com.soragae.jipge.domain.conversation.repository.MessageRepository;
+import com.soragae.jipge.domain.conversation.repository.PinRepository;
 import com.soragae.jipge.domain.conversation.repository.UiComponentRepository;
+import com.soragae.jipge.domain.conversation.support.ConversationCursor;
 import com.soragae.jipge.domain.conversation.support.ConversationStateCodec;
 import com.soragae.jipge.domain.conversation.support.ConversationStates;
 import com.soragae.jipge.domain.conversation.support.InitialConditions;
@@ -35,7 +42,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * 회원의 대화를 만들고 기록을 조회한다(REQ-012, REQ-019).
+ * 회원의 대화를 만들고, 목록·상세·기록을 조회하고, 삭제한다(REQ-012, REQ-019, REQ-060).
  *
  * <p>비회원 대화는 Valkey에 두며 #12에서 추가한다. 그 전까지 이 서비스는 회원 대화만 다룬다.
  */
@@ -47,11 +54,18 @@ public class ConversationService {
 
 	public static final int MAX_PAGE_SIZE = 100;
 
+	/** 대화 목록을 한 번에 읽는 기본 개수(API 명세). */
+	public static final int DEFAULT_LIST_SIZE = 20;
+
+	private static final Logger log = LoggerFactory.getLogger(ConversationService.class);
+
 	private final ConversationRepository conversationRepository;
 
 	private final MessageRepository messageRepository;
 
 	private final UiComponentRepository uiComponentRepository;
+
+	private final PinRepository pinRepository;
 
 	private final HousingProfileService housingProfileService;
 
@@ -62,11 +76,13 @@ public class ConversationService {
 	private final Clock clock;
 
 	public ConversationService(ConversationRepository conversationRepository, MessageRepository messageRepository,
-			UiComponentRepository uiComponentRepository, HousingProfileService housingProfileService,
-			ConversationStateCodec stateCodec, JsonMapper jsonMapper, Clock clock) {
+			UiComponentRepository uiComponentRepository, PinRepository pinRepository,
+			HousingProfileService housingProfileService, ConversationStateCodec stateCodec, JsonMapper jsonMapper,
+			Clock clock) {
 		this.conversationRepository = conversationRepository;
 		this.messageRepository = messageRepository;
 		this.uiComponentRepository = uiComponentRepository;
+		this.pinRepository = pinRepository;
 		this.housingProfileService = housingProfileService;
 		this.stateCodec = stateCodec;
 		this.jsonMapper = jsonMapper;
@@ -87,6 +103,73 @@ public class ConversationService {
 		Conversation conversation = this.conversationRepository.save(new Conversation(conversationId, memberId,
 				this.stateCodec.encode(conversationId, state), now));
 		return new ConversationCreatedResponse(conversationId, state, conversation.getStateVersion());
+	}
+
+	/**
+	 * 회원의 대화 목록을 마지막 메시지가 최근인 순으로 조회한다(REQ-060). 삭제한 대화는 나오지 않는다.
+	 *
+	 * @param cursor 앞 쪽 응답의 {@code nextCursor}. {@code null}이면 첫 쪽이다.
+	 * @param size 읽을 개수(1 이상)
+	 * @throws BusinessException {@link CommonErrorCode#VALIDATION_FAILED}: 서버가 준 값이 아닌 {@code cursor}.
+	 */
+	@Transactional(readOnly = true)
+	public ConversationListResponse list(long memberId, @Nullable String cursor, int size) {
+		// 한 개 더 읽어 다음 쪽이 있는지 확인한다.
+		PageRequest page = PageRequest.ofSize(size + 1);
+		List<Conversation> found;
+		if (cursor == null) {
+			found = this.conversationRepository.findByMemberIdAndStatusOrderByLastMessageAtDescIdDesc(memberId,
+					ConversationStatus.ACTIVE, page);
+		}
+		else {
+			ConversationCursor after = ConversationCursor.decode(cursor);
+			found = this.conversationRepository.findPageAfter(memberId, ConversationStatus.ACTIVE,
+					after.lastMessageAt(), after.id(), page);
+		}
+		boolean hasNext = found.size() > size;
+		List<Conversation> conversations = hasNext ? found.subList(0, size) : found;
+		String nextCursor = null;
+		if (hasNext) {
+			Conversation last = conversations.get(conversations.size() - 1);
+			nextCursor = new ConversationCursor(last.getLastMessageAt(), last.getId()).encode();
+		}
+		return new ConversationListResponse(conversations.stream()
+			.map((conversation) -> new ConversationListResponse.Item(conversation.getId(), conversation.getTitle(),
+					conversation.getLastMessageAt()))
+			.toList(), nextCursor);
+	}
+
+	/**
+	 * 대화의 제목과 현재 조건을 조회한다(REQ-023). 목록에서 고른 대화를 이어서 할 때 쓴다.
+	 *
+	 * @throws BusinessException {@link CommonErrorCode#NOT_FOUND}: 없거나 삭제된 대화.
+	 *         {@link CommonErrorCode#FORBIDDEN_RESOURCE}: 다른 회원의 대화.
+	 */
+	@Transactional(readOnly = true)
+	public ConversationDetailResponse get(long memberId, String conversationId) {
+		Conversation conversation = requireOwned(this.conversationRepository.findById(conversationId).orElse(null),
+				memberId);
+		return new ConversationDetailResponse(conversation.getId(), conversation.getTitle(),
+				this.stateCodec.decode(conversationId, conversation.getState()), conversation.getStateVersion(),
+				conversation.getLastMessageAt());
+	}
+
+	/**
+	 * 대화를 삭제한다. 그 대화의 카드를 고정한 핀도 함께 지운다(REQ-060, D-15).
+	 *
+	 * <p>대화 행은 삭제 표시만 하고 7일 뒤 배치가 지운다(테이블 정의서 7절). 삭제한 대화는 목록·상세·기록 조회와 턴 접수에서
+	 * 없는 대화로 다룬다. 대화 행을 잠가, 동시에 들어온 턴 접수·완료와 순서가 섞이지 않게 한다.
+	 *
+	 * @throws BusinessException {@link CommonErrorCode#NOT_FOUND}: 없거나 이미 삭제된 대화.
+	 *         {@link CommonErrorCode#FORBIDDEN_RESOURCE}: 다른 회원의 대화.
+	 */
+	@Transactional
+	public void delete(long memberId, String conversationId) {
+		Conversation conversation = requireOwned(
+				this.conversationRepository.findByIdForUpdate(conversationId).orElse(null), memberId);
+		int pins = this.pinRepository.deleteByConversationId(conversationId);
+		conversation.delete(Instant.now(this.clock));
+		log.info("Conversation deleted: conversationId={}, pins={}", conversationId, pins);
 	}
 
 	/**

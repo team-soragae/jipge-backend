@@ -1,13 +1,17 @@
 package com.soragae.jipge.domain.conversation.repository;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import com.soragae.jipge.domain.conversation.entity.Conversation;
+import com.soragae.jipge.domain.conversation.entity.ConversationStatus;
 
 import jakarta.persistence.LockModeType;
 
@@ -23,5 +27,18 @@ public interface ConversationRepository extends JpaRepository<Conversation, Stri
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select c from Conversation c where c.id = :id")
 	Optional<Conversation> findByIdForUpdate(@Param("id") String id);
+
+	/** 회원의 대화 목록 첫 쪽. 마지막 메시지가 최근인 순이고, 시각이 같으면 ID가 큰 순이다. */
+	List<Conversation> findByMemberIdAndStatusOrderByLastMessageAtDescIdDesc(long memberId, ConversationStatus status,
+			Pageable pageable);
+
+	/** 회원의 대화 목록에서 {@code lastMessageAt}·{@code id}보다 뒤에 오는 쪽을 같은 순서로 읽는다. */
+	@Query("""
+			select c from Conversation c
+			where c.memberId = :memberId and c.status = :status
+			  and (c.lastMessageAt < :lastMessageAt or (c.lastMessageAt = :lastMessageAt and c.id < :id))
+			order by c.lastMessageAt desc, c.id desc""")
+	List<Conversation> findPageAfter(@Param("memberId") long memberId, @Param("status") ConversationStatus status,
+			@Param("lastMessageAt") Instant lastMessageAt, @Param("id") String id, Pageable pageable);
 
 }
