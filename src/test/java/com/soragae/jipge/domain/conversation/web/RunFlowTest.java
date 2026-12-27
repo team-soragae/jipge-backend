@@ -36,7 +36,7 @@ import com.soragae.jipge.domain.member.service.MemberRegistrationService;
 import jakarta.servlet.http.Cookie;
 
 /**
- * 탭 실행·위험분석의 실행 완료 보고와 결과 조회를 실제 필터 체인과 DB로 검증한다(jipge-infra DB·Valkey 필요).
+ * 탭 실행·위험분석의 실행 완료 보고와 결과 조회(공개·내부)를 실제 필터 체인과 DB로 검증한다(jipge-infra DB·Valkey 필요).
  *
  * <p>FastAPI 작업자가 하는 실행 완료 보고는 테스트가 내부 API를 직접 호출해 대신한다. 값은 모두 합성 데이터이며, 만든
  * 회원을 지우면 결과와 위험분석 이력이 함께 지워진다(ON DELETE CASCADE).
@@ -139,6 +139,54 @@ class RunFlowTest {
 		mockMvc.perform(get("/api/v1/results/{id}", resultId))
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("LOGIN_REQUIRED"));
+	}
+
+	@Test
+	void 작업자는_회원_ID로_결과_출력만_조회한다() throws Exception {
+		// given
+		long memberId = registerActiveMember();
+		String resultId = newId();
+		complete(memberId, result(resultId, "analyze_risk"), null).andExpect(status().isCreated());
+
+		// when & then: 입력·기준 같은 다른 항목 없이 저장한 출력 그대로다
+		mockMvc.perform(get("/internal/v1/results/{id}", resultId).param("memberId", Long.toString(memberId)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.regions[0].name").value("역삼동"))
+			.andExpect(jsonPath("$.output").doesNotExist())
+			.andExpect(jsonPath("$.input").doesNotExist());
+	}
+
+	@Test
+	void 결과_출력_조회는_없는_결과와_다른_회원의_결과를_똑같이_404로_응답한다() throws Exception {
+		// given
+		long owner = registerActiveMember();
+		long other = registerActiveMember();
+		String resultId = newId();
+		complete(owner, result(resultId, "analyze_risk"), null).andExpect(status().isCreated());
+
+		// when & then
+		mockMvc.perform(get("/internal/v1/results/{id}", resultId).param("memberId", Long.toString(other)))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value("NOT_FOUND"));
+		mockMvc.perform(get("/internal/v1/results/{id}", "res_NOTEXISTS").param("memberId", Long.toString(owner)))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value("NOT_FOUND"));
+	}
+
+	@Test
+	void 결과_출력_조회는_회원_ID가_없거나_숫자가_아니면_거부한다() throws Exception {
+		// given
+		long memberId = registerActiveMember();
+		String resultId = newId();
+		complete(memberId, result(resultId, "analyze_risk"), null).andExpect(status().isCreated());
+
+		// when & then
+		mockMvc.perform(get("/internal/v1/results/{id}", resultId))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+		mockMvc.perform(get("/internal/v1/results/{id}", resultId).param("memberId", "g_01ABC"))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
 	}
 
 	@Test

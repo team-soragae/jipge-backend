@@ -3,9 +3,12 @@ package com.soragae.jipge.domain.conversation.web;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -25,12 +28,14 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import tools.jackson.databind.JsonNode;
 
 /**
  * FastAPI 전용 실행 API(API 명세 "Spring 내부 API"). {@code /internal}은 Nginx가 외부에 열지 않는다(D-08).
  *
  * <p>모든 요청은 서비스 토큰({@link AllowedCaller})이 필요하다. 실행 접수는 사용자 세션 JWT를 다시 검증해 회원을 확인하고,
- * 완료 보고는 접수 때 발급한 실행 토큰으로 {@code subject}가 접수한 사용자인지 확인한다.
+ * 완료 보고는 접수 때 발급한 실행 토큰으로 {@code subject}가 접수한 사용자인지 확인한다. 결과 출력 조회는 턴 작업 중에
+ * 호출하므로 서비스 토큰만 검사하고, 요청한 회원의 결과인지는 {@code memberId}로 확인한다.
  */
 @Tag(name = "내부")
 @RestController
@@ -81,6 +86,20 @@ public class InternalRunController {
 			@Valid @RequestBody RunCompleteRequest request) {
 		this.runTokenService.requireValid(request.subject().type(), request.subject().id(), runToken);
 		return this.runService.complete(request);
+	}
+
+	@Operation(summary = "결과 출력 조회",
+			description = "저장된 결과의 출력(analysis_results.output)을 그대로 돌려준다. 위험분석 보고서 질문에 답할 때 "
+					+ "FastAPI 작업자가 쓴다. 회원의 결과만 대상이다.")
+	@ApiResponse(responseCode = "200", description = "결과 출력(JSON)")
+	@ApiResponse(responseCode = "403", description = "FORBIDDEN_RESOURCE: 서비스 토큰 없음·불일치")
+	@ApiResponse(responseCode = "404", description = "NOT_FOUND: 없는 결과, 그 회원의 결과가 아님")
+	@ApiResponse(responseCode = "422", description = "VALIDATION_FAILED: memberId 없음·형식 오류")
+	@AllowedCaller(ServiceCaller.AI_WORKER)
+	@GetMapping("/internal/v1/results/{resultId}")
+	public JsonNode output(@PathVariable String resultId,
+			@Parameter(description = "결과를 요청한 회원 ID") @RequestParam long memberId) {
+		return this.runService.getOutput(memberId, resultId);
 	}
 
 }

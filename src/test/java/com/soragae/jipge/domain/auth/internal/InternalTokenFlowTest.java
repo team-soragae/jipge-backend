@@ -150,6 +150,18 @@ class InternalTokenFlowTest {
 	}
 
 	@Test
+	void 결과_출력_조회는_작업자_토큰이_필요하다() throws Exception {
+		// 토큰을 결과보다 먼저 검사하므로 없는 결과여도 403이다
+		expectForbidden(mockMvc.perform(get("/internal/v1/results/{id}", "res_NOTEXISTS").param("memberId", "1")));
+		expectForbidden(mockMvc.perform(get("/internal/v1/results/{id}", "res_NOTEXISTS").param("memberId", "1")
+			.header(ServiceTokenInterceptor.HEADER, API_TOKEN)));
+		mockMvc
+			.perform(get("/internal/v1/results/{id}", "res_NOTEXISTS").param("memberId", "1")
+				.header(ServiceTokenInterceptor.HEADER, WORKER_TOKEN))
+			.andExpect(status().isNotFound());
+	}
+
+	@Test
 	void 실행을_접수하고_실행_토큰으로_결과를_저장한다() throws Exception {
 		// given
 		String jwt = loginActiveMember();
