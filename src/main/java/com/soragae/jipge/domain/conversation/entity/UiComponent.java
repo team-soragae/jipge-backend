@@ -103,6 +103,10 @@ public class UiComponent extends AssignedIdEntity {
 		return this.id;
 	}
 
+	public String getConversationId() {
+		return this.conversationId;
+	}
+
 	public String getMessageId() {
 		return this.messageId;
 	}
