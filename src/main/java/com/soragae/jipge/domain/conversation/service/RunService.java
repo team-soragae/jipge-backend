@@ -27,6 +27,7 @@ import com.soragae.jipge.domain.member.service.MemberQueryService;
 import com.soragae.jipge.global.exception.BusinessException;
 import com.soragae.jipge.global.exception.CommonErrorCode;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -135,6 +136,22 @@ public class RunService {
 		return new ResultResponse(result.getId(), result.getTool(), this.jsonMapper.readTree(result.getInput()),
 				this.jsonMapper.readTree(result.getOutput()), result.isWhatIf(), result.getStateVersion(),
 				result.getRuleVersion(), result.getDataVersion(), result.getCreatedAt());
+	}
+
+	/**
+	 * FastAPI 작업자가 보고서 질문에 답할 때 읽는 결과 출력({@code analysis_results.output})을 조회한다(API 명세 "Spring
+	 * 내부 API"). 이름을 마스킹해 저장한 보고서를 그대로 돌려준다.
+	 *
+	 * <p>다른 회원의 결과도 없는 결과와 같이 404로 응답한다. 결과 ID가 있는지를 다른 회원 ID로 알아낼 수 없게 한다.
+	 *
+	 * @throws BusinessException {@link CommonErrorCode#NOT_FOUND}: 없는 결과, 다른 회원의 결과.
+	 */
+	@Transactional(readOnly = true)
+	public JsonNode getOutput(long memberId, String resultId) {
+		AnalysisResult result = this.analysisResultRepository.findById(resultId)
+			.filter((found) -> found.getMemberId() == memberId)
+			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+		return this.jsonMapper.readTree(result.getOutput());
 	}
 
 	private void saveRiskAnalysis(long memberId, RiskAnalysisPayload payload, Set<String> reportedResultIds,
