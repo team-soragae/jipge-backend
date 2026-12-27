@@ -27,6 +27,7 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import com.soragae.jipge.domain.auth.service.AuthSessionService;
 import com.soragae.jipge.domain.auth.token.DeviceSessionStore;
+import com.soragae.jipge.domain.conversation.entity.Conversation;
 import com.soragae.jipge.domain.conversation.entity.Pin;
 import com.soragae.jipge.domain.conversation.repository.ConversationRepository;
 import com.soragae.jipge.domain.conversation.repository.PinRepository;
@@ -136,19 +137,33 @@ class ConversationListFlowTest {
 		// given
 		Cookie session = loginActiveMember();
 		String conversationId = createConversation(session);
-		String longQuestion = "회사가 강남역 근처인데 통근 30분 안쪽으로 월세 60만 원 이하인 동네를 추천해줘";
+		String question = "강남 근처 월세 60만 원 이하로 추천해줘";
 
 		// when
-		String turnId = turnIdOf(accept(session, conversationId, "cm-1", longQuestion));
+		String turnId = turnIdOf(accept(session, conversationId, "cm-1", question));
 		complete(turnId, EMPTY_STATE).andExpect(status().isOk());
 		accept(session, conversationId, "cm-2", "다른 질문").andExpect(status().isCreated());
 
-		// then: 30자를 넘으면 잘라 말줄임표를 붙인다
-		String expected = "회사가 강남역 근처인데 통근 30분 안쪽으로 월세 6…";
-		assertThat(expected.codePointCount(0, expected.length())).isEqualTo(30);
+		// then
 		mockMvc.perform(get("/api/v1/conversations/{id}", conversationId).cookie(session))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.title").value(expected));
+			.andExpect(jsonPath("$.title").value(question));
+	}
+
+	@Test
+	void 첫_질문이_제목_컬럼보다_길면_저장할_수_있는_만큼만_제목으로_쓴다() throws Exception {
+		// given: 이모지는 UTF-16으로 두 칸이지만 한 글자로 센다
+		Cookie session = loginActiveMember();
+		String conversationId = createConversation(session);
+		String question = "🏠".repeat(Conversation.TITLE_MAX_LENGTH) + "뒤는 제목에 들어가지 않는다";
+
+		// when
+		accept(session, conversationId, "cm-1", question).andExpect(status().isCreated());
+
+		// then
+		mockMvc.perform(get("/api/v1/conversations/{id}", conversationId).cookie(session))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.title").value("🏠".repeat(Conversation.TITLE_MAX_LENGTH)));
 	}
 
 	@Test
@@ -213,7 +228,7 @@ class ConversationListFlowTest {
 			.andExpect(status().isNoContent());
 
 		// then
-		assertThat(pinRepository.countByMemberId(memberId)).isZero();
+		assertThat(pinRepository.findAll()).noneMatch((pin) -> pin.getMemberId() == memberId);
 		mockMvc.perform(get("/api/v1/conversations").cookie(session))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.items.length()").value(1))
@@ -237,7 +252,7 @@ class ConversationListFlowTest {
 	void 목록의_size와_cursor가_잘못되면_거부한다() throws Exception {
 		Cookie session = loginActiveMember();
 
-		for (String query : List.of("size=0", "size=101", "size=abc", "cursor=not-a-cursor")) {
+		for (String query : List.of("size=0", "size=-1", "size=abc", "cursor=not-a-cursor")) {
 			mockMvc.perform(get("/api/v1/conversations?" + query).cookie(session))
 				.andExpect(status().isUnprocessableContent())
 				.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));

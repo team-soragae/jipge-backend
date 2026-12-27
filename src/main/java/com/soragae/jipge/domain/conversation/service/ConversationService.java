@@ -54,10 +54,8 @@ public class ConversationService {
 
 	public static final int MAX_PAGE_SIZE = 100;
 
-	/** 대화 목록을 한 번에 읽는 기본 개수(API 명세)와 상한. */
+	/** 대화 목록을 한 번에 읽는 기본 개수(API 명세). */
 	public static final int DEFAULT_LIST_SIZE = 20;
-
-	public static final int MAX_LIST_SIZE = 100;
 
 	private static final Logger log = LoggerFactory.getLogger(ConversationService.class);
 
@@ -111,7 +109,7 @@ public class ConversationService {
 	 * 회원의 대화 목록을 마지막 메시지가 최근인 순으로 조회한다(REQ-060). 삭제한 대화는 나오지 않는다.
 	 *
 	 * @param cursor 앞 쪽 응답의 {@code nextCursor}. {@code null}이면 첫 쪽이다.
-	 * @param size 읽을 개수(1~{@value #MAX_LIST_SIZE})
+	 * @param size 읽을 개수(1 이상)
 	 * @throws BusinessException {@link CommonErrorCode#VALIDATION_FAILED}: 서버가 준 값이 아닌 {@code cursor}.
 	 */
 	@Transactional(readOnly = true)

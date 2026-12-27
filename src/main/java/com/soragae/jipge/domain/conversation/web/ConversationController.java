@@ -51,18 +51,18 @@ public class ConversationController {
 	}
 
 	@Operation(summary = "대화 목록",
-			description = "내 대화를 마지막 메시지가 최근인 순으로 조회한다. 제목은 첫 질문으로 만들며, 아직 질문하지 않은 대화는 "
-					+ "null이다. nextCursor가 있으면 그 값을 cursor로 보내 다음 쪽을 읽는다.")
+			description = "내 대화를 마지막 메시지가 최근인 순으로 조회한다. 제목은 첫 질문으로 만든다. "
+					+ "nextCursor가 있으면 그 값을 cursor로 보내 다음 쪽을 읽는다.")
 	@ApiResponse(responseCode = "200", description = "대화 목록")
 	@ApiResponse(responseCode = "401", description = "LOGIN_REQUIRED, SESSION_EXPIRED")
 	@ApiResponse(responseCode = "403", description = "TERMS_REQUIRED: 약관 동의 전 회원")
-	@ApiResponse(responseCode = "422", description = "VALIDATION_FAILED: size 범위 오류, 잘못된 cursor")
+	@ApiResponse(responseCode = "422", description = "VALIDATION_FAILED: 1보다 작은 size, 잘못된 cursor")
 	@GetMapping
 	public ConversationListResponse list(@Parameter(hidden = true) CurrentMember member,
 			@Parameter(description = "앞 쪽 응답의 nextCursor") @RequestParam(required = false) @Nullable String cursor,
-			@Parameter(description = "조회할 개수(1~100)") @RequestParam(
+			@Parameter(description = "조회할 개수") @RequestParam(
 					defaultValue = "" + ConversationService.DEFAULT_LIST_SIZE) int size) {
-		if (size < 1 || size > ConversationService.MAX_LIST_SIZE) {
+		if (size < 1) {
 			throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
 		}
 		return this.conversationService.list(member.requireActive().memberId(), cursor, size);
@@ -80,7 +80,7 @@ public class ConversationController {
 		return this.conversationService.get(member.requireActive().memberId(), conversationId);
 	}
 
-	@Operation(summary = "대화 삭제", description = "대화를 삭제한다. 그 대화의 카드를 고정한 핀도 함께 지운다. 복구할 수 없다.")
+	@Operation(summary = "대화 삭제", description = "대화를 삭제한다. 그 대화의 카드를 고정한 핀도 함께 지운다.")
 	@ApiResponse(responseCode = "204", description = "삭제 완료")
 	@ApiResponse(responseCode = "401", description = "LOGIN_REQUIRED, SESSION_EXPIRED")
 	@ApiResponse(responseCode = "403", description = "FORBIDDEN_RESOURCE: 다른 회원의 대화. TERMS_REQUIRED: 약관 동의 전 회원")

@@ -24,6 +24,9 @@ import jakarta.persistence.Table;
 @Table(name = "conversations")
 public class Conversation extends AssignedIdEntity {
 
+	/** 제목 컬럼의 길이. {@code VARCHAR(100)}은 문자 수로 세므로 UTF-16 길이가 아니라 코드 포인트 수로 비교한다. */
+	public static final int TITLE_MAX_LENGTH = 100;
+
 	@Id
 	@Column(name = "id", length = 30)
 	private String id;
@@ -31,7 +34,7 @@ public class Conversation extends AssignedIdEntity {
 	@Column(name = "member_id", nullable = false, updatable = false)
 	private long memberId;
 
-	@Column(name = "title", length = 100)
+	@Column(name = "title", length = TITLE_MAX_LENGTH)
 	private @Nullable String title;
 
 	@Enumerated(EnumType.STRING)
@@ -91,11 +94,18 @@ public class Conversation extends AssignedIdEntity {
 		}
 	}
 
-	/** 제목이 아직 없을 때만 붙인다. 첫 질문으로 만든 제목을 이후 질문이 바꾸지 않는다(REQ-060). */
-	public void assignTitleIfAbsent(String title) {
-		if (this.title == null) {
-			this.title = title;
+	/**
+	 * 제목이 아직 없으면 첫 질문을 제목으로 쓴다. 이후 질문은 제목을 바꾸지 않는다(REQ-060).
+	 *
+	 * <p>질문이 컬럼 길이({@value #TITLE_MAX_LENGTH}자)보다 길면 저장할 수 있는 만큼만 앞에서부터 쓴다.
+	 */
+	public void assignTitleIfAbsent(String firstQuestion) {
+		if (this.title != null) {
+			return;
 		}
+		boolean fits = firstQuestion.codePointCount(0, firstQuestion.length()) <= TITLE_MAX_LENGTH;
+		this.title = fits ? firstQuestion
+				: firstQuestion.substring(0, firstQuestion.offsetByCodePoints(0, TITLE_MAX_LENGTH));
 	}
 
 	/**

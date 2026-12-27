@@ -15,7 +15,7 @@ public record ConversationListResponse(List<Item> items, @Nullable String nextCu
 
 	/**
 	 * @param id 대화 ID
-	 * @param title 첫 질문으로 만든 제목. 아직 질문하지 않은 대화는 {@code null}이다.
+	 * @param title 첫 질문으로 만든 제목. 제목이 없으면 {@code null}이다.
 	 * @param lastMessageAt 마지막 메시지 시각. 메시지가 없으면 대화를 만든 시각이다.
 	 */
 	public record Item(String id, @Nullable String title, Instant lastMessageAt) {

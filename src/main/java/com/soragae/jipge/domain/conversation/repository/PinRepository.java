@@ -23,6 +23,4 @@ public interface PinRepository extends JpaRepository<Pin, Long> {
 			where p.componentId in (select c.id from UiComponent c where c.conversationId = :conversationId)""")
 	int deleteByConversationId(@Param("conversationId") String conversationId);
 
-	long countByMemberId(long memberId);
-
 }
