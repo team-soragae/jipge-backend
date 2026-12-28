@@ -91,8 +91,48 @@ public class RiskAnalysis {
 		return this.id;
 	}
 
+	public long getMemberId() {
+		return this.memberId;
+	}
+
 	public String getResultId() {
 		return this.resultId;
+	}
+
+	public String getAddressMasked() {
+		return this.addressMasked;
+	}
+
+	public long getDeposit() {
+		return this.deposit;
+	}
+
+	public LocalDate getIssuedDate() {
+		return this.issuedDate;
+	}
+
+	public RiskLevel getOverallLevel() {
+		return this.overallLevel;
+	}
+
+	public int getSignalCount() {
+		return this.signalCount;
+	}
+
+	public int getCheckCount() {
+		return this.checkCount;
+	}
+
+	public int getUnknownCount() {
+		return this.unknownCount;
+	}
+
+	public String getConfirmedData() {
+		return this.confirmedData;
+	}
+
+	public Instant getCreatedAt() {
+		return this.createdAt;
 	}
 
 }
