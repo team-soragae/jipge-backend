@@ -51,6 +51,7 @@ import com.soragae.jipge.domain.conversation.repository.TurnRepository;
 import com.soragae.jipge.domain.conversation.repository.UiComponentRepository;
 import com.soragae.jipge.domain.conversation.support.ConversationStateCodec;
 import com.soragae.jipge.domain.conversation.support.ConversationStates;
+import com.soragae.jipge.domain.conversation.support.SensitiveConditions;
 import com.soragae.jipge.domain.conversation.support.Ulids;
 import com.soragae.jipge.domain.member.service.HousingProfileService;
 import com.soragae.jipge.global.exception.BusinessException;
@@ -171,7 +172,7 @@ public class TurnService {
 		Message userMessage = this.messageRepository
 			.save(new Message(Ulids.next(Ulids.MESSAGE_PREFIX, now.toEpochMilli()), conversationId, turn.getId(),
 					this.messageRepository.findMaxSeq(conversationId) + 1, MessageRole.USER, input.text(),
-					input.payload() == null ? null : this.jsonMapper.writeValueAsString(input.payload()),
+					toStoredPayload(input.payload()),
 					MessageStatus.COMPLETE, now));
 		if (input.type() == TurnInputType.MESSAGE) {
 			conversation.assignTitleIfAbsent(input.text());
@@ -180,6 +181,14 @@ public class TurnService {
 		log.info("Turn accepted: turnId={}, conversationId={}, inputType={}", turn.getId(), conversationId,
 				input.type());
 		return toAcceptResponse(memberId, conversation, turn, userMessage);
+	}
+
+	/** 카드 제출값을 저장할 JSON으로 만든다. 소득·자산은 대화 상태에만 암호화해 두므로 여기서는 뺀다(상태 설계서 2절). */
+	private @Nullable String toStoredPayload(@Nullable JsonNode payload) {
+		if (payload == null) {
+			return null;
+		}
+		return this.jsonMapper.writeValueAsString(SensitiveConditions.removeFrom(payload));
 	}
 
 	/**

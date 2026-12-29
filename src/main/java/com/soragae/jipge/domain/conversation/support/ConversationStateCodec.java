@@ -2,7 +2,6 @@ package com.soragae.jipge.domain.conversation.support;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
-import java.util.List;
 
 import org.springframework.stereotype.Component;
 
@@ -28,9 +27,6 @@ import tools.jackson.databind.node.StringNode;
  */
 @Component
 public class ConversationStateCodec {
-
-	/** 암호화하는 조건 묶음(상태 설계서 2절의 {@code conditions.income.*}, {@code conditions.asset.*}). */
-	private static final List<String> SENSITIVE_CONDITIONS = List.of("income", "asset");
 
 	private static final String PREFIX = "enc:";
 
@@ -74,7 +70,7 @@ public class ConversationStateCodec {
 		}
 		JsonNode copy = state.deepCopy();
 		ObjectNode conditions = (ObjectNode) copy.get(ConversationStates.CONDITIONS_KEY);
-		for (String key : SENSITIVE_CONDITIONS) {
+		for (String key : SensitiveConditions.KEYS) {
 			JsonNode value = conditions.get(key);
 			if (value != null && !value.isNull()) {
 				conditions.set(key, replacement.apply(key, value));

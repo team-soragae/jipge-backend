@@ -18,6 +18,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
@@ -57,6 +58,9 @@ class TurnFlowTest {
 
 	@Autowired
 	private JsonMapper jsonMapper;
+
+	@Autowired
+	private JdbcTemplate jdbcTemplate;
 
 	@Autowired
 	private MemberRegistrationService memberRegistrationService;
@@ -184,6 +188,29 @@ class TurnFlowTest {
 			.andExpect(jsonPath("$.stateVersion").value(1))
 			.andExpect(jsonPath("$.state.conditions.budget.monthlyRentMaxKrw").value(600000))
 			.andExpect(jsonPath("$.recentMessages.length()").value(2));
+	}
+
+	@Test
+	void 카드_제출값은_소득과_자산만_빼고_저장한다() throws Exception {
+		Cookie session = loginActiveMember();
+
+		assertThat(storedPayload(session, """
+				{"type":"onboarding","expectedStateVersion":0,"conditions":{"budget":{"monthlyRentMaxKrw":600000},
+				 "income":{"householdMonthlyKrw":2512345},"asset":{"generalKrw":31234567},
+				 "originHousehold":{"monthlyIncomeKrw":6123456}}}""")).isEqualTo(jsonMapper.readTree("""
+				{"type":"onboarding","expectedStateVersion":0,"conditions":{"budget":{"monthlyRentMaxKrw":600000}}}"""));
+		assertThat(storedPayload(session, """
+				{"type":"action","name":"conditions.update","expectedStateVersion":0,
+				 "payload":{"household":{"size":1},"income":{"householdMonthlyKrw":2512345},"asset":null}}"""))
+			.isEqualTo(jsonMapper.readTree("""
+					{"type":"action","name":"conditions.update","expectedStateVersion":0,
+					 "payload":{"household":{"size":1}}}"""));
+		assertThat(storedPayload(session, """
+				{"type":"action","name":"policy.whatif","expectedStateVersion":0,"payload":{"baseResultId":"res_1",
+				 "whatIf":{"income":{"householdMonthlyKrw":2512345},"household":{"size":2}}}}"""))
+			.isEqualTo(jsonMapper.readTree("""
+					{"type":"action","name":"policy.whatif","expectedStateVersion":0,
+					 "payload":{"baseResultId":"res_1","whatIf":{"household":{"size":2}}}}"""));
 	}
 
 	@Test
@@ -384,6 +411,21 @@ class TurnFlowTest {
 			.header(HttpHeaders.AUTHORIZATION, "Bearer " + session.getValue())
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(body));
+	}
+
+	/** 새 대화에 카드 입력으로 턴을 접수하고 DB에 저장된 제출값을 읽는다. */
+	private JsonNode storedPayload(Cookie session, String input) throws Exception {
+		String body = mockMvc
+			.perform(post("/internal/v1/conversations/{id}/turns", createConversation(session))
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + session.getValue())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"clientMessageId\":\"cm-1\",\"input\":" + input + "}"))
+			.andExpect(status().isCreated())
+			.andReturn()
+			.getResponse()
+			.getContentAsString();
+		return jsonMapper.readTree(jdbcTemplate.queryForObject("SELECT input_payload FROM messages WHERE id = ?",
+				String.class, jsonMapper.readTree(body).get("userMessageId").asString()));
 	}
 
 	private String turnIdOf(ResultActions accepted) throws Exception {
