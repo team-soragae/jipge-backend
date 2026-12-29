@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    services:
+      db:
+        image: postgis/postgis:17-3.6
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: jipge
+        ports:
+          - 5432:5432
+        # PostGIS는 처음 켤 때 한 번 재시작해서, TCP(-h 127.0.0.1)로 준비됐는지 확인한다
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d jipge"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      valkey:
+        image: valkey/valkey:9.1-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    # CI 전용 값(비밀 아님). 운영 값은 서버 .env에만 둔다
+    env:
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_NAME: jipge
+      DB_USERNAME: jipge_back
+      DB_PASSWORD: ci-only-password
+      VALKEY_HOST: localhost
+      VALKEY_PORT: 6379
+      GOOGLE_CLIENT_ID: ci-dummy
+      GOOGLE_CLIENT_SECRET: ci-dummy
+    steps:
+      - uses: actions/checkout@v7
+      # jipge-infra 01-init.sh와 같은 방식으로 backend 계정·스키마를 만든다
+      - name: Create backend DB account and schema
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d jipge -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE jipge_back LOGIN PASSWORD 'ci-only-password';
+          CREATE SCHEMA jipge_back AUTHORIZATION jipge_back;
+          ALTER ROLE jipge_back SET search_path = jipge_back, public;
+          SQL
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew build
+
+  image:
+    needs: check
+    permissions:
+      contents: read
+      packages: write
+    uses: team-soragae/jipge-infra/.github/workflows/docker-image.yml@main
+    with:
+      image-name: jipge-backend
+      push: ${{ github.event_name == 'push' }}
