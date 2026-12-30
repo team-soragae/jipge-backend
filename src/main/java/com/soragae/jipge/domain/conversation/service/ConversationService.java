@@ -114,8 +114,8 @@ public class ConversationService {
 	 */
 	@Transactional(readOnly = true)
 	public ConversationListResponse list(long memberId, @Nullable String cursor, int size) {
-		// 한 개 더 읽어 다음 쪽이 있는지 확인한다.
-		PageRequest page = PageRequest.ofSize(size + 1);
+		// 한 개 더 읽어 다음 쪽이 있는지 확인한다. size가 int 최댓값이면 더할 수 없으므로 그대로 읽는다.
+		PageRequest page = PageRequest.ofSize((int) Math.min(size + 1L, Integer.MAX_VALUE));
 		List<Conversation> found;
 		if (cursor == null) {
 			found = this.conversationRepository.findByMemberIdAndStatusOrderByLastMessageAtDescIdDesc(memberId,

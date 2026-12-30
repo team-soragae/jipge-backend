@@ -260,6 +260,17 @@ class ConversationListFlowTest {
 	}
 
 	@Test
+	void 목록의_size가_int_최댓값이어도_모두_돌려준다() throws Exception {
+		Cookie session = loginActiveMember();
+		mockMvc.perform(post("/api/v1/conversations").cookie(session)).andExpect(status().isCreated());
+
+		mockMvc.perform(get("/api/v1/conversations?size=" + Integer.MAX_VALUE).cookie(session))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items.length()").value(1))
+			.andExpect(jsonPath("$.nextCursor").isEmpty());
+	}
+
+	@Test
 	void 로그인하지_않았거나_약관_동의_전이면_목록_상세_삭제를_쓸_수_없다() throws Exception {
 		// given
 		String conversationId = createConversation(loginActiveMember());
