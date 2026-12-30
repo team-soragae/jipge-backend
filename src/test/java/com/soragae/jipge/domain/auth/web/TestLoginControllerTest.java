@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
@@ -19,6 +20,9 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
+import com.soragae.jipge.domain.auth.history.LoginHistory;
+import com.soragae.jipge.domain.auth.history.LoginHistoryRepository;
+import com.soragae.jipge.domain.auth.history.LoginResult;
 import com.soragae.jipge.domain.auth.token.DeviceSessionStore;
 import com.soragae.jipge.domain.auth.token.SessionTokenService;
 import com.soragae.jipge.domain.member.repository.MemberRepository;
@@ -53,11 +57,17 @@ class TestLoginControllerTest {
 	@Autowired
 	private MemberRepository memberRepository;
 
+	@Autowired
+	private LoginHistoryRepository loginHistoryRepository;
+
 	private final Set<Long> createdMemberIds = new HashSet<>();
 
 	@AfterEach
 	void cleanUp() {
-		createdMemberIds.forEach(deviceSessionStore::deleteAll);
+		createdMemberIds.forEach((memberId) -> {
+			deviceSessionStore.deleteAll(memberId);
+			loginHistoryRepository.deleteAll(historiesOf(memberId));
+		});
 		memberRepository.deleteAllById(createdMemberIds);
 	}
 
@@ -81,8 +91,10 @@ class TestLoginControllerTest {
 		long first = memberIdOf(login(TEST_LOGIN));
 		long second = memberIdOf(login(TEST_LOGIN));
 
-		// then
+		// then: 로그인할 때마다 기록이 하나씩 남는다
 		assertThat(second).isEqualTo(first);
+		assertThat(historiesOf(first)).hasSize(2)
+			.allSatisfy((history) -> assertThat(history.getResult()).isEqualTo(LoginResult.SUCCESS));
 	}
 
 	@Test
@@ -99,6 +111,13 @@ class TestLoginControllerTest {
 			.getResponse();
 		createdMemberIds.add(memberIdOf(response));
 		return response;
+	}
+
+	private List<LoginHistory> historiesOf(long memberId) {
+		return loginHistoryRepository.findAll()
+			.stream()
+			.filter((history) -> Objects.equals(history.getMemberId(), memberId))
+			.toList();
 	}
 
 	private long memberIdOf(MockHttpServletResponse response) {

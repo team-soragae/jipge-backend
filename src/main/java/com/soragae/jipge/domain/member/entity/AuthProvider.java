@@ -1,5 +1,8 @@
 package com.soragae.jipge.domain.member.entity;
 
+import java.util.Arrays;
+import java.util.Optional;
+
 /**
  * 소셜 로그인 제공자. {@code member_identities.provider} 컬럼의 CHECK 제약과 같은 값이며 문자열 이름 그대로 저장한다.
  *
@@ -9,6 +12,11 @@ package com.soragae.jipge.domain.member.entity;
 public enum AuthProvider {
 
 	/** 구글 OAuth. 제공자 계정 ID는 ID 토큰의 {@code sub}다. */
-	GOOGLE
+	GOOGLE;
+
+	/** 로그인 주소에 쓰는 제공자 이름({@code google})에 해당하는 값을 찾는다. 지원하지 않는 이름이면 비어 있다. */
+	public static Optional<AuthProvider> fromRegistrationId(String registrationId) {
+		return Arrays.stream(values()).filter((provider) -> provider.name().equalsIgnoreCase(registrationId)).findFirst();
+	}
 
 }

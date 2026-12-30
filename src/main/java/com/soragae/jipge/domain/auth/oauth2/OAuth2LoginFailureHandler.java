@@ -10,6 +10,9 @@ import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.web.authentication.AuthenticationFailureHandler;
 import org.springframework.stereotype.Component;
 
+import com.soragae.jipge.domain.auth.history.LoginHistoryService;
+import com.soragae.jipge.domain.auth.history.LoginResult;
+
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -26,6 +29,8 @@ import jakarta.servlet.http.HttpServletResponse;
  *
  * <p>로그인을 시작할 때 보관한 돌아갈 화면이 있으면 {@code returnTo}로 함께 넘긴다. 사용자가 다시 로그인하면 원래 보던
  * 화면으로 돌아갈 수 있다.
+ *
+ * <p>취소와 실패를 로그인 기록에 남긴다. 이 시점에는 어느 회원인지 알 수 없어 회원 없이 저장한다.
  */
 @Component
 public class OAuth2LoginFailureHandler implements AuthenticationFailureHandler {
@@ -35,9 +40,12 @@ public class OAuth2LoginFailureHandler implements AuthenticationFailureHandler {
 
 	private static final Logger log = LoggerFactory.getLogger(OAuth2LoginFailureHandler.class);
 
+	private final LoginHistoryService loginHistoryService;
+
 	private final LoginRedirector loginRedirector;
 
-	public OAuth2LoginFailureHandler(LoginRedirector loginRedirector) {
+	public OAuth2LoginFailureHandler(LoginHistoryService loginHistoryService, LoginRedirector loginRedirector) {
+		this.loginHistoryService = loginHistoryService;
 		this.loginRedirector = loginRedirector;
 	}
 
@@ -51,8 +59,16 @@ public class OAuth2LoginFailureHandler implements AuthenticationFailureHandler {
 
 		// 오류 설명(description)에는 제공자가 돌려준 값이 섞일 수 있어 남기지 않고 오류 코드만 기록한다.
 		log.warn("Social login failed: reason={}, oauth2Error={}", failure, errorCode);
+		this.loginHistoryService.record(request, registrationIdOf(request), null,
+				(failure == LoginFailure.OAUTH_CANCELED) ? LoginResult.CANCELED : LoginResult.FAIL);
 		String returnTo = ReturnToAuthorizationRequestResolver.consumeReturnTo(request);
 		this.loginRedirector.redirect(request, response, loginPath(failure, returnTo));
+	}
+
+	/** 콜백 주소({@code /api/v1/auth/oauth2/callback/google})의 마지막 부분이 제공자 이름이다. */
+	private static String registrationIdOf(HttpServletRequest request) {
+		String uri = request.getRequestURI();
+		return uri.substring(uri.lastIndexOf('/') + 1);
 	}
 
 	/** 로그인 화면 경로. 실패 사유를 {@code error}로, 메인이 아닌 돌아갈 화면을 {@code returnTo}로 붙인다. */

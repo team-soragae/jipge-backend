@@ -6,7 +6,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -19,6 +21,8 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.util.UriComponents;
 import org.springframework.web.util.UriComponentsBuilder;
 import org.springframework.web.util.UriUtils;
+
+import com.soragae.jipge.domain.auth.history.LoginHistoryRepository;
 
 import jakarta.servlet.http.Cookie;
 
@@ -42,6 +46,20 @@ class OAuth2LoginFlowTest {
 
 	@Autowired
 	private LoginRequestCookieRepository repository;
+
+	@Autowired
+	private LoginHistoryRepository loginHistoryRepository;
+
+	private final Instant startedAt = Instant.now();
+
+	/** 콜백 실패로 남은 로그인 기록을 지운다. */
+	@AfterEach
+	void deleteLoginHistories() {
+		loginHistoryRepository.deleteAll(loginHistoryRepository.findAll()
+			.stream()
+			.filter((history) -> history.getMemberId() == null && !history.getCreatedAt().isBefore(startedAt))
+			.toList());
+	}
 
 	@Test
 	void 로그인을_시작하면_PKCE와_nonce를_담아_구글_로그인으로_보낸다() throws Exception {
