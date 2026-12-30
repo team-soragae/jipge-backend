@@ -29,8 +29,8 @@ public record RunCompleteRequest(@NotNull @Valid Subject subject, @NotEmpty @Val
 		@Nullable @Valid List<CardPayload> components) {
 
 	/**
-	 * @param type {@code MEMBER}. 비회원({@code GUEST})은 #12에서 추가한다.
-	 * @param id 회원 ID
+	 * @param type {@code MEMBER} 또는 {@code GUEST}
+	 * @param id 회원 ID 또는 비회원 ID
 	 */
 	public record Subject(@NotBlank String type, @NotBlank String id) {
 

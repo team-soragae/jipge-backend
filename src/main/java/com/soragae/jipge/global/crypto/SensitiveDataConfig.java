@@ -30,15 +30,25 @@ public class SensitiveDataConfig {
 
 	@Bean
 	public SensitiveDataCipher sensitiveDataCipher(SensitiveDataProperties properties) {
+		return new SensitiveDataCipher(dataKey(properties));
+	}
+
+	/** 환경 변수를 늘리지 않도록 같은 키에서 IP 전용 키를 만들어 쓴다. */
+	@Bean
+	public IpHasher ipHasher(SensitiveDataProperties properties) {
+		return new IpHasher(dataKey(properties));
+	}
+
+	private static byte[] dataKey(SensitiveDataProperties properties) {
 		if (StringUtils.hasText(properties.encryptionKey())) {
-			return new SensitiveDataCipher(decode(properties.encryptionKey()));
+			return decode(properties.encryptionKey());
 		}
 		if (!properties.developmentKeyAllowed()) {
 			throw new IllegalStateException("Data encryption key is not configured. Set DATA_ENCRYPTION_KEY "
 					+ "(Base64 of 32 random bytes, see .env.example).");
 		}
 		log.warn("DATA_ENCRYPTION_KEY is not set. Using the public development key. Local and test use only.");
-		return new SensitiveDataCipher(developmentKey());
+		return developmentKey();
 	}
 
 	/** 잘못된 값이 오류 메시지에 섞이지 않도록 원래 예외를 붙이지 않는다. */

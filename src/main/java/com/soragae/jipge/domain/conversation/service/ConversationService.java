@@ -44,7 +44,7 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * 회원의 대화를 만들고, 목록·상세·기록을 조회하고, 삭제한다(REQ-012, REQ-019, REQ-060).
  *
- * <p>비회원 대화는 Valkey에 두며 #12에서 추가한다. 그 전까지 이 서비스는 회원 대화만 다룬다.
+ * <p>비회원 대화는 Valkey에 두며 {@link GuestConversationService}가 다룬다.
  */
 @Service
 public class ConversationService {
@@ -193,14 +193,28 @@ public class ConversationService {
 		}
 		page.sort(Comparator.comparingInt(Message::getSeq));
 
-		Map<String, List<UiComponent>> componentsByMessage = this.uiComponentRepository
-			.findByMessageIdInOrderBySeqAsc(page.stream().map(Message::getId).toList())
-			.stream()
+		return toMessagesResponse(page, hasMore,
+				this.uiComponentRepository.findByMessageIdInOrderBySeqAsc(page.stream().map(Message::getId).toList()),
+				this.jsonMapper);
+	}
+
+	/**
+	 * 메시지에 딸린 카드를 붙여 대화 기록 응답을 만든다. 비회원 대화 기록도 같은 형식을 쓴다.
+	 *
+	 * @param page 오래된 순 메시지
+	 * @param components 순번 순 카드. {@code page}에 없는 메시지의 카드는 무시한다.
+	 */
+	static MessagesResponse toMessagesResponse(List<Message> page, boolean hasMore, List<UiComponent> components,
+			JsonMapper jsonMapper) {
+		Map<String, List<UiComponent>> componentsByMessage = components.stream()
 			.collect(Collectors.groupingBy(UiComponent::getMessageId));
 		List<MessageItem> messages = page.stream()
 			.map((message) -> new MessageItem(message.getId(), message.getSeq(), message.getRole(),
 					message.getContent(), message.getStatus(),
-					componentsByMessage.getOrDefault(message.getId(), List.of()).stream().map(this::toItem).toList()))
+					componentsByMessage.getOrDefault(message.getId(), List.of())
+						.stream()
+						.map((component) -> toItem(component, jsonMapper))
+						.toList()))
 			.toList();
 		return new MessagesResponse(messages, hasMore);
 	}
@@ -220,9 +234,9 @@ public class ConversationService {
 		return conversation;
 	}
 
-	private ComponentItem toItem(UiComponent component) {
+	private static ComponentItem toItem(UiComponent component, JsonMapper jsonMapper) {
 		return new ComponentItem(component.getId(), component.getType(), component.getResultId(),
-				component.getSchemaVersion(), this.jsonMapper.readTree(component.getProps()),
+				component.getSchemaVersion(), jsonMapper.readTree(component.getProps()),
 				component.getFallbackText(), component.getStatus());
 	}
 

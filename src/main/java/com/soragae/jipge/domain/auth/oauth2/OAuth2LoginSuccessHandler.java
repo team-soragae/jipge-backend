@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import com.soragae.jipge.domain.auth.oauth2.OAuth2LoginFailureHandler.LoginFailure;
 import com.soragae.jipge.domain.auth.service.AuthSessionService;
+import com.soragae.jipge.domain.auth.service.GuestLoginMigrator;
 import com.soragae.jipge.domain.member.dto.LoginMember;
 import com.soragae.jipge.domain.member.entity.MemberStatus;
 
@@ -30,6 +31,9 @@ import jakarta.servlet.http.HttpServletResponse;
  * 실패하면(Valkey 장애 등) 로그인하지 못한 것이므로 로그인 화면에 {@link LoginFailure#OAUTH_FAILED}로 알린다. 원인과
  * 관계없이 사용자가 JSON 오류 화면을 보지 않도록 모든 실행 중 예외를 이렇게 처리하고, 다시 로그인하면 원래 화면으로
  * 돌아갈 수 있게 {@code returnTo}를 함께 넘긴다.
+ *
+ * <p>비회원으로 대화하다 로그인했으면 그 대화를 회원 계정으로 옮긴다({@link GuestLoginMigrator}). 옮기지 못해도 로그인은
+ * 진행한다.
  */
 @Component
 public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
@@ -41,10 +45,14 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
 
 	private final AuthSessionService authSessionService;
 
+	private final GuestLoginMigrator guestLoginMigrator;
+
 	private final LoginRedirector loginRedirector;
 
-	public OAuth2LoginSuccessHandler(AuthSessionService authSessionService, LoginRedirector loginRedirector) {
+	public OAuth2LoginSuccessHandler(AuthSessionService authSessionService, GuestLoginMigrator guestLoginMigrator,
+			LoginRedirector loginRedirector) {
 		this.authSessionService = authSessionService;
+		this.guestLoginMigrator = guestLoginMigrator;
 		this.loginRedirector = loginRedirector;
 	}
 
@@ -68,6 +76,7 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
 					OAuth2LoginFailureHandler.loginPath(LoginFailure.OAUTH_FAILED, returnTo));
 			return;
 		}
+		this.guestLoginMigrator.moveConversation(request, loginMember.memberId());
 
 		log.info("Social login succeeded: memberId={}, status={}, newlyRegistered={}", loginMember.memberId(),
 				loginMember.status(), loginMember.newlyRegistered());

@@ -29,16 +29,23 @@ public record TurnAcceptResponse(String turnId, String userMessageId, String tur
 	/**
 	 * 요청한 사용자.
 	 *
-	 * <p>[확인] API 명세에 형식이 없어 정한 값이다. 비회원을 지원하면(#12) {@code type}은 {@code GUEST}, {@code id}는
-	 * 비회원 ID({@code g_} + ULID)가 된다. 그래서 {@code id}는 회원도 문자열로 준다.
+	 * <p>[확인] API 명세에 형식이 없어 정한 값이다. 비회원 ID가 문자열이므로 {@code id}는 회원도 문자열로 준다.
 	 *
-	 * @param type {@code MEMBER}
-	 * @param id 회원 ID
+	 * @param type {@code MEMBER} 또는 {@code GUEST}
+	 * @param id 회원 ID 또는 비회원 ID({@code g_} + ULID)
 	 */
 	public record Subject(String type, String id) {
 
+		public static final String MEMBER = "MEMBER";
+
+		public static final String GUEST = "GUEST";
+
 		public static Subject member(long memberId) {
-			return new Subject("MEMBER", Long.toString(memberId));
+			return new Subject(MEMBER, Long.toString(memberId));
+		}
+
+		public static Subject guest(String guestId) {
+			return new Subject(GUEST, guestId);
 		}
 
 	}

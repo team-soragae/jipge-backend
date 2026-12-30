@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -78,6 +79,9 @@ class InternalTokenFlowTest {
 	@Autowired
 	private MemberRepository memberRepository;
 
+	@Autowired
+	private StringRedisTemplate redisTemplate;
+
 	private final List<Long> createdMemberIds = new ArrayList<>();
 
 	@AfterEach
@@ -108,6 +112,39 @@ class InternalTokenFlowTest {
 		expectForbidden(accept(conversationId, jwt, null));
 		expectForbidden(accept(conversationId, jwt, "wrong"));
 		expectForbidden(accept(conversationId, jwt, WORKER_TOKEN));
+	}
+
+	@Test
+	void 비회원_헤더는_서비스_토큰이_있을_때만_믿고_실행_토큰은_그_비회원만_쓸_수_있다() throws Exception {
+		// given
+		Cookie guest = Objects.requireNonNull(
+				mockMvc.perform(post("/api/v1/guest")).andReturn().getResponse().getCookie("__Host-guest"));
+		Cookie other = Objects.requireNonNull(
+				mockMvc.perform(post("/api/v1/guest")).andReturn().getResponse().getCookie("__Host-guest"));
+
+		// when & then: 서비스 토큰 없이는 비회원 ID를 알아도 접수할 수 없다
+		expectForbidden(mockMvc.perform(post("/internal/v1/runs").header("X-Guest-Id", guest.getValue())));
+		expectForbidden(mockMvc.perform(post("/internal/v1/conversations/{id}/turns", "c_1")
+			.header("X-Guest-Id", guest.getValue())
+			.header("X-Client-IP", "203.0.113.7")
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"clientMessageId\":\"cm-1\",\"input\":{\"type\":\"message\",\"text\":\"질문\"}}")));
+		String runToken = accepted(mockMvc.perform(post("/internal/v1/runs").header("X-Service-Token", API_TOKEN)
+			.header("X-Guest-Id", guest.getValue()))).get("runToken").asString();
+		expectForbidden(completeGuestRun(other.getValue(), runToken));
+		completeGuestRun(guest.getValue(), runToken).andExpect(status().isCreated());
+
+		redisTemplate.delete(Objects.requireNonNull(redisTemplate.keys("guest:" + guest.getValue() + "*")));
+		redisTemplate.delete("guest:" + other.getValue());
+	}
+
+	private ResultActions completeGuestRun(String guestId, String runToken) throws Exception {
+		return mockMvc.perform(post("/internal/v1/runs/complete").header("X-Service-Token", WORKER_TOKEN)
+			.header("X-Run-Token", runToken)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"subject\":{\"type\":\"GUEST\",\"id\":\"" + guestId
+					+ "\"},\"results\":[{\"resultId\":\"res_GUESTTOKEN\",\"tool\":\"recommend_regions\",\"input\":{},"
+					+ "\"output\":{}}]}"));
 	}
 
 	@Test

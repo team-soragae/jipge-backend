@@ -80,6 +80,16 @@ public class Conversation extends AssignedIdEntity {
 		this.createdAt = now;
 	}
 
+	/** Valkey에 둘 비회원 대화를 만든다. 회원 ID는 회원 계정으로 옮길 때 채우므로 여기서는 0이다. */
+	public static Conversation forGuest(String id, String state, Instant now) {
+		return new Conversation(id, 0, state, now);
+	}
+
+	/** 비회원 대화의 주인을 정한다. DB에 저장하기 전에만 부른다. */
+	public void assignTo(long memberId) {
+		this.memberId = memberId;
+	}
+
 	/**
 	 * 턴 완료 보고의 대화 상태를 저장한다.
 	 *

@@ -23,7 +23,8 @@ import com.soragae.jipge.global.exception.CommonErrorCode;
  * @param status 가입 단계. 약관 동의 전이면 {@link MemberStatus#PENDING}이다.
  * @param sessionId 기기 세션 ID
  */
-public record CurrentMember(long memberId, MemberRole role, MemberStatus status, String sessionId) {
+public record CurrentMember(long memberId, MemberRole role, MemberStatus status, String sessionId)
+		implements CurrentUser {
 
 	/**
 	 * 필수 약관 동의를 마친 회원(ACTIVE)인지 확인한다. API 명세의 권한 "회원"은 ACTIVE 회원을 뜻한다.
