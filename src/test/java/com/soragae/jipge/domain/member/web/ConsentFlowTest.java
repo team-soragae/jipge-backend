@@ -1,6 +1,7 @@
 package com.soragae.jipge.domain.member.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
@@ -229,6 +230,15 @@ class ConsentFlowTest {
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("LOGIN_REQUIRED"));
 		assertThat(memberConsentRepository.findTermsIdsByMemberId(memberId)).isEmpty();
+	}
+
+	@Test
+	void 가입을_마치지_않은_회원은_동의를_철회할_수_없다() throws Exception {
+		Cookie pending = login(registerPendingMember());
+
+		mockMvc.perform(delete("/api/v1/me/consents/{termsId}", termsIds.get(TermsType.SENSITIVE)).cookie(pending))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("TERMS_REQUIRED"));
 	}
 
 	/** 합성 계정으로 가입 전(PENDING) 회원을 만든다. */

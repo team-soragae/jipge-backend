@@ -70,12 +70,13 @@ public class ConsentController {
 			description = "민감정보(소득·자산) 동의를 철회하고 저장한 소득·자산을 지운다. 이미 철회했어도 204다.")
 	@ApiResponse(responseCode = "204", description = "철회 완료")
 	@ApiResponse(responseCode = "401", description = "LOGIN_REQUIRED, SESSION_EXPIRED")
+	@ApiResponse(responseCode = "403", description = "TERMS_REQUIRED: 약관 동의 전 회원")
 	@ApiResponse(responseCode = "404", description = "NOT_FOUND: 없는 약관")
 	@ApiResponse(responseCode = "422", description = "VALIDATION_FAILED: 필수 약관. 필수 동의는 탈퇴로만 거둘 수 있다.")
 	@DeleteMapping("/api/v1/me/consents/{termsId}")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void revoke(@Parameter(hidden = true) CurrentMember member, @PathVariable long termsId) {
-		this.consentService.revoke(member.memberId(), termsId);
+		this.consentService.revoke(member.requireActive().memberId(), termsId);
 	}
 
 }
