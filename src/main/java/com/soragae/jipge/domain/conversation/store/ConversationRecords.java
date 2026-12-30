@@ -45,6 +45,12 @@ public interface ConversationRecords {
 	/** 이 대화에 속한 카드만 찾는다. 다른 대화의 카드 ID가 섞여 와도 건드리지 않기 위함이다. */
 	List<UiComponent> findComponents(Collection<String> componentIds);
 
+	/** 유형이 같은 카드 중 현재 유효한({@code ACTIVE}) 카드를 순번 순으로 읽는다. */
+	List<UiComponent> findActiveComponents(String type);
+
+	/** 메시지를 만든 턴을 찾는다. */
+	Optional<Turn> findTurnOfMessage(String messageId);
+
 	boolean componentExists(String componentId);
 
 	boolean resultExists(String resultId);

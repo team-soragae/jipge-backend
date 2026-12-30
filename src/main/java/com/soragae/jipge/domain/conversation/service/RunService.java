@@ -55,6 +55,8 @@ public class RunService {
 
 	private final MemberQueryService memberQueryService;
 
+	private final RiskReportCardService riskReportCardService;
+
 	private final GuestSessionService guestSessionService;
 
 	private final GuestConversationStore guestStore;
@@ -65,10 +67,12 @@ public class RunService {
 
 	public RunService(AnalysisResultRepository analysisResultRepository,
 			RiskAnalysisRepository riskAnalysisRepository, MemberQueryService memberQueryService,
-			GuestSessionService guestSessionService, GuestConversationStore guestStore, JsonMapper jsonMapper, Clock clock) {
+			RiskReportCardService riskReportCardService, GuestSessionService guestSessionService,
+			GuestConversationStore guestStore, JsonMapper jsonMapper, Clock clock) {
 		this.analysisResultRepository = analysisResultRepository;
 		this.riskAnalysisRepository = riskAnalysisRepository;
 		this.memberQueryService = memberQueryService;
+		this.riskReportCardService = riskReportCardService;
 		this.guestSessionService = guestSessionService;
 		this.guestStore = guestStore;
 		this.jsonMapper = jsonMapper;
@@ -80,9 +84,9 @@ public class RunService {
 	 *
 	 * <p>{@code subject}가 실행을 접수한 사용자인지는 호출하는 쪽이 실행 토큰으로 먼저 확인한다.
 	 *
-	 * <p>[확인] {@code components[]}는 저장하지 않는다. 카드({@code ui_components})는 대화와 메시지에 딸린 행이라 탭
-	 * 실행에는 붙일 곳이 없고, 대화에서 시작한 위험분석({@code conversationId} 있음)의 카드를 어느 메시지·턴에 붙일지는
-	 * 명세에 없다. 탭 화면은 결과 조회 API의 {@code output}으로 그린다.
+	 * <p>카드({@code ui_components})는 대화와 메시지에 딸린 행이라, 대화에서 시작한 위험분석({@code inputComponentId} 있음)의
+	 * 결과 카드만 저장한다({@link RiskReportCardService}). 결과는 이때도 대화와 연결하지 않아, 대화를 지워도 위험분석 이력이
+	 * 남는다. 탭 화면은 결과 조회 API의 {@code output}으로 그린다.
 	 *
 	 * @throws BusinessException {@link CommonErrorCode#VALIDATION_FAILED}: 알 수 없는 {@code subject}, 비회원의 위험분석, 다른
 	 *         회원의 결과와 같은 ID, {@code riskAnalysis}가 가리키는 결과가 보고에 없음. {@link CommonErrorCode#NOT_FOUND}: 없는 회원.
@@ -120,8 +124,8 @@ public class RunService {
 			saveRiskAnalysis(memberId, request.riskAnalysis(), seen, now);
 		}
 		if (request.components() != null && !request.components().isEmpty()) {
-			log.info("Run components not stored: count={}, hasConversation={}", request.components().size(),
-					request.conversationId() != null);
+			this.riskReportCardService.save(memberId, request.conversationId(), request.inputComponentId(),
+					request.components(), seen, now);
 		}
 		log.info("Run completed: memberId={}, results={}, riskAnalysis={}", memberId, resultIds.size(),
 				request.riskAnalysis() != null);

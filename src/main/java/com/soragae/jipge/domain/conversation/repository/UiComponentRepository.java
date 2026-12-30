@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import com.soragae.jipge.domain.conversation.entity.UiComponent;
+import com.soragae.jipge.domain.conversation.entity.UiComponentStatus;
 
 /**
  * 카드 저장소.
@@ -22,5 +23,9 @@ public interface UiComponentRepository extends JpaRepository<UiComponent, String
 
 	/** 이 대화에 속한 카드만 찾는다. 다른 대화의 카드 ID가 섞여 와도 건드리지 않기 위함이다. */
 	List<UiComponent> findByConversationIdAndIdIn(String conversationId, Collection<String> ids);
+
+	/** 대화에서 유형과 상태가 같은 카드를 순번 순으로 읽는다. */
+	List<UiComponent> findByConversationIdAndTypeAndStatusOrderBySeqAsc(String conversationId, String type,
+			UiComponentStatus status);
 
 }

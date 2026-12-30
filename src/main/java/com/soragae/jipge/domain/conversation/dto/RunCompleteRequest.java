@@ -22,11 +22,12 @@ import tools.jackson.databind.JsonNode;
  * @param results Tool 실행 결과. 하나 이상이어야 한다.
  * @param riskAnalysis 위험분석 이력. 위험분석 실행일 때만 보낸다.
  * @param conversationId 대화에서 시작한 실행이면 그 대화 ID
- * @param components 결과 카드. [확인] 지금은 저장하지 않는다({@code RunService} 참고).
+ * @param inputComponentId 분석을 시작한 입력 카드({@code RiskReviewCard}) ID. 위험분석 탭에서 시작했으면 없다.
+ * @param components 결과 카드. {@code inputComponentId}가 있을 때만 그 카드와 같은 메시지에 저장한다.
  */
 public record RunCompleteRequest(@NotNull @Valid Subject subject, @NotEmpty @Valid List<ResultPayload> results,
 		@Nullable @Valid RiskAnalysisPayload riskAnalysis, @Nullable @Size(max = 30) String conversationId,
-		@Nullable @Valid List<CardPayload> components) {
+		@Nullable @Size(max = 30) String inputComponentId, @Nullable @Valid List<CardPayload> components) {
 
 	/**
 	 * @param type {@code MEMBER} 또는 {@code GUEST}
