@@ -2,7 +2,6 @@ package com.soragae.jipge.domain.conversation.service;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -49,6 +48,7 @@ import com.soragae.jipge.domain.conversation.repository.ConversationRepository;
 import com.soragae.jipge.domain.conversation.repository.MessageRepository;
 import com.soragae.jipge.domain.conversation.repository.TurnRepository;
 import com.soragae.jipge.domain.conversation.repository.UiComponentRepository;
+import com.soragae.jipge.domain.conversation.support.ConversationProperties;
 import com.soragae.jipge.domain.conversation.support.ConversationStateCodec;
 import com.soragae.jipge.domain.conversation.support.ConversationStates;
 import com.soragae.jipge.domain.conversation.support.SensitiveConditions;
@@ -78,15 +78,6 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class TurnService {
 
-	/**
-	 * 보고 없이 이 시간이 지난 실행 중 턴은 다음 턴 접수 때 중단 처리한다(상태 설계서 4.2절). AI 작업 제한 시간(120초)에
-	 * 완료 보고 재시도 시간을 더한 값이다.
-	 */
-	static final Duration RUNNING_TURN_TIMEOUT = Duration.ofSeconds(150);
-
-	/** 턴 접수 응답에 담는 최근 턴 수(상태 설계서 7절). */
-	static final int RECENT_TURNS = 5;
-
 	/** 카드 {@code props}의 크기 상한(64KB). */
 	static final int MAX_PROPS_BYTES = 64 * 1024;
 
@@ -115,13 +106,15 @@ public class TurnService {
 
 	private final JsonMapper jsonMapper;
 
+	private final ConversationProperties properties;
+
 	private final Clock clock;
 
 	public TurnService(ConversationRepository conversationRepository, TurnRepository turnRepository,
 			MessageRepository messageRepository, UiComponentRepository uiComponentRepository,
 			AnalysisResultRepository analysisResultRepository, EntityManager entityManager,
 			TurnTokenService turnTokenService, HousingProfileService housingProfileService,
-			ConversationStateCodec stateCodec, JsonMapper jsonMapper, Clock clock) {
+			ConversationStateCodec stateCodec, JsonMapper jsonMapper, ConversationProperties properties, Clock clock) {
 		this.conversationRepository = conversationRepository;
 		this.turnRepository = turnRepository;
 		this.messageRepository = messageRepository;
@@ -132,6 +125,7 @@ public class TurnService {
 		this.housingProfileService = housingProfileService;
 		this.stateCodec = stateCodec;
 		this.jsonMapper = jsonMapper;
+		this.properties = properties;
 		this.clock = clock;
 	}
 
@@ -291,7 +285,7 @@ public class TurnService {
 	 */
 	private void endStaleRunningTurns(String conversationId, Instant now) {
 		for (Turn running : this.turnRepository.findByConversationIdAndStatus(conversationId, TurnStatus.RUNNING)) {
-			if (running.getStartedAt().plus(RUNNING_TURN_TIMEOUT).isAfter(now)) {
+			if (running.getStartedAt().plus(this.properties.runningTurnTimeout()).isAfter(now)) {
 				throw new BusinessException(ConversationErrorCode.TURN_IN_PROGRESS);
 			}
 			running.interrupt(now);
@@ -400,7 +394,7 @@ public class TurnService {
 	private List<RecentMessage> recentMessages(String conversationId, String currentTurnId) {
 		List<String> turnIds = this.turnRepository
 			.findByConversationIdAndIdNotOrderByStartedAtDescIdDesc(conversationId, currentTurnId,
-					PageRequest.ofSize(RECENT_TURNS))
+					PageRequest.ofSize(this.properties.recentTurns()))
 			.stream()
 			.map(Turn::getId)
 			.toList();
