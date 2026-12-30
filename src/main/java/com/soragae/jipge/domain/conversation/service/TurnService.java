@@ -53,6 +53,8 @@ import com.soragae.jipge.domain.conversation.support.ConversationStateCodec;
 import com.soragae.jipge.domain.conversation.support.ConversationStates;
 import com.soragae.jipge.domain.conversation.support.SensitiveConditions;
 import com.soragae.jipge.domain.conversation.support.Ulids;
+import com.soragae.jipge.domain.member.exception.MemberErrorCode;
+import com.soragae.jipge.domain.member.quota.MemberQuotaService;
 import com.soragae.jipge.domain.member.service.HousingProfileService;
 import com.soragae.jipge.global.exception.BusinessException;
 import com.soragae.jipge.global.exception.CommonErrorCode;
@@ -102,6 +104,8 @@ public class TurnService {
 
 	private final HousingProfileService housingProfileService;
 
+	private final MemberQuotaService memberQuotaService;
+
 	private final ConversationStateCodec stateCodec;
 
 	private final JsonMapper jsonMapper;
@@ -114,7 +118,8 @@ public class TurnService {
 			MessageRepository messageRepository, UiComponentRepository uiComponentRepository,
 			AnalysisResultRepository analysisResultRepository, EntityManager entityManager,
 			TurnTokenService turnTokenService, HousingProfileService housingProfileService,
-			ConversationStateCodec stateCodec, JsonMapper jsonMapper, ConversationProperties properties, Clock clock) {
+			MemberQuotaService memberQuotaService, ConversationStateCodec stateCodec, JsonMapper jsonMapper,
+			ConversationProperties properties, Clock clock) {
 		this.conversationRepository = conversationRepository;
 		this.turnRepository = turnRepository;
 		this.messageRepository = messageRepository;
@@ -123,6 +128,7 @@ public class TurnService {
 		this.entityManager = entityManager;
 		this.turnTokenService = turnTokenService;
 		this.housingProfileService = housingProfileService;
+		this.memberQuotaService = memberQuotaService;
 		this.stateCodec = stateCodec;
 		this.jsonMapper = jsonMapper;
 		this.properties = properties;
@@ -132,11 +138,14 @@ public class TurnService {
 	/**
 	 * 턴을 접수한다. 같은 {@code clientMessageId}로 다시 오면 새 턴을 만들지 않고 처음 접수한 턴을 돌려준다(NFR-029).
 	 *
+	 * <p>접수한 턴은 결과와 관계없이 하루 사용량에 1회로 센다. 거부한 요청과 재전송은 세지 않는다(NFR-036).
+	 *
 	 * @param memberId 세션 JWT에서 꺼낸 회원 ID
 	 * @throws BusinessException {@link CommonErrorCode#NOT_FOUND}·{@link CommonErrorCode#FORBIDDEN_RESOURCE}: 대화 확인 실패.
 	 *         {@link ConversationErrorCode#TURN_IN_PROGRESS}: 같은 대화에서 턴 실행 중.
 	 *         {@link ConversationErrorCode#STATE_VERSION_CONFLICT}: {@code expectedStateVersion}이 현재 버전과 다름.
 	 *         {@link CommonErrorCode#VALIDATION_FAILED}: {@code input} 형식 오류.
+	 *         {@link MemberErrorCode#QUOTA_EXCEEDED}: 하루 질문 상한 초과.
 	 */
 	@Transactional
 	public TurnAcceptResponse accept(long memberId, String conversationId, TurnAcceptRequest request) {
@@ -172,9 +181,15 @@ public class TurnService {
 			conversation.assignTitleIfAbsent(input.text());
 		}
 		conversation.touch(now);
+		TurnAcceptResponse response = toAcceptResponse(memberId, conversation, turn, userMessage);
+
+		// Valkey 카운터는 트랜잭션과 함께 되돌아가지 않는다. 저장이 실패한 요청을 세지 않도록 DB에 모두 쓴 뒤 마지막에 센다.
+		// 상한을 넘으면 예외로 롤백되어 턴이 남지 않는다.
+		this.entityManager.flush();
+		this.memberQuotaService.consume(memberId);
 		log.info("Turn accepted: turnId={}, conversationId={}, inputType={}", turn.getId(), conversationId,
 				input.type());
-		return toAcceptResponse(memberId, conversation, turn, userMessage);
+		return response;
 	}
 
 	/** 카드 제출값을 저장할 JSON으로 만든다. 소득·자산은 대화 상태에만 암호화해 두므로 여기서는 뺀다(상태 설계서 2절). */

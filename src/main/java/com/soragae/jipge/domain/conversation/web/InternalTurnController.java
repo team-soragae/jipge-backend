@@ -62,6 +62,7 @@ public class InternalTurnController {
 	@ApiResponse(responseCode = "404", description = "NOT_FOUND: 없거나 삭제된 대화")
 	@ApiResponse(responseCode = "409", description = "TURN_IN_PROGRESS, STATE_VERSION_CONFLICT")
 	@ApiResponse(responseCode = "422", description = "VALIDATION_FAILED: 요청 형식 오류")
+	@ApiResponse(responseCode = "429", description = "QUOTA_EXCEEDED: 하루 질문 상한 초과. Retry-After: 다음 자정(한국 시간)까지 남은 초")
 	@AllowedCaller(ServiceCaller.AI_API)
 	@PostMapping("/conversations/{conversationId}/turns")
 	@ResponseStatus(HttpStatus.CREATED)

@@ -6,6 +6,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.soragae.jipge.domain.member.dto.MeResponse;
 import com.soragae.jipge.domain.member.entity.Member;
 import com.soragae.jipge.domain.member.entity.MemberProfile;
+import com.soragae.jipge.domain.member.quota.MemberQuotaService;
 import com.soragae.jipge.domain.member.repository.MemberProfileRepository;
 import com.soragae.jipge.domain.member.repository.MemberRepository;
 import com.soragae.jipge.global.exception.BusinessException;
@@ -17,18 +18,17 @@ import com.soragae.jipge.global.exception.CommonErrorCode;
 @Service
 public class MemberQueryService {
 
-	/**
-	 * 회원의 하루 질문 상한(NFR-036). 사용량 집계는 #13에서 구현하며, 그 전까지 사용 횟수는 0으로 응답한다.
-	 */
-	static final int DAILY_QUESTION_LIMIT = 50;
-
 	private final MemberRepository memberRepository;
 
 	private final MemberProfileRepository memberProfileRepository;
 
-	public MemberQueryService(MemberRepository memberRepository, MemberProfileRepository memberProfileRepository) {
+	private final MemberQuotaService memberQuotaService;
+
+	public MemberQueryService(MemberRepository memberRepository, MemberProfileRepository memberProfileRepository,
+			MemberQuotaService memberQuotaService) {
 		this.memberRepository = memberRepository;
 		this.memberProfileRepository = memberProfileRepository;
+		this.memberQuotaService = memberQuotaService;
 	}
 
 	/** 회원이 있는지 확인한다. 탈퇴한 회원은 행이 없다. */
@@ -51,7 +51,8 @@ public class MemberQueryService {
 			.orElseThrow(() -> new IllegalStateException("Member profile is missing: memberId=" + memberId));
 		return new MeResponse(memberId, profile.getNickname(), profile.getEmail(), profile.getProfileImageUrl(),
 				member.getRole(), member.getStatus(), member.isOnboardingCompleted(),
-				new MeResponse.Usage(DAILY_QUESTION_LIMIT, 0));
+				new MeResponse.Usage(this.memberQuotaService.dailyLimit(),
+						this.memberQuotaService.usedToday(memberId)));
 	}
 
 }

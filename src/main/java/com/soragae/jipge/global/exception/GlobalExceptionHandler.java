@@ -1,5 +1,6 @@
 package com.soragae.jipge.global.exception;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -71,7 +72,17 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		else {
 			log.warn("{}: {}", errorCode.code(), exception.getMessage());
 		}
-		return toResponse(ErrorResponse.of(errorCode, exception.getMessage(), RequestIds.current(request)));
+		ErrorResponse body = ErrorResponse.of(errorCode, exception.getMessage(), RequestIds.current(request));
+		Duration retryAfter = exception.getRetryAfter();
+		if (retryAfter == null) {
+			return toResponse(body);
+		}
+		// 초 단위로 올림한다. 버리면 안내한 시각에 다시 보내도 아직 막혀 있을 수 있다.
+		long seconds = retryAfter.plusNanos(999_999_999).toSeconds();
+		return ResponseEntity.status(body.status())
+			.contentType(ErrorResponse.MEDIA_TYPE)
+			.header(HttpHeaders.RETRY_AFTER, Long.toString(seconds))
+			.body(body);
 	}
 
 	/**

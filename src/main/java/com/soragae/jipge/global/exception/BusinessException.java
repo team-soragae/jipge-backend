@@ -1,5 +1,7 @@
 package com.soragae.jipge.global.exception;
 
+import java.time.Duration;
+
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -18,31 +20,46 @@ public class BusinessException extends RuntimeException {
 
 	private final ErrorCode errorCode;
 
+	private final @Nullable Duration retryAfter;
+
 	public BusinessException(ErrorCode errorCode) {
-		this(errorCode, errorCode.message(), null);
+		this(errorCode, errorCode.message(), null, null);
 	}
 
 	/**
 	 * @param message 오류 코드의 기본 문구 대신 보여 줄 문장. 같은 코드라도 상황별 문구가 다를 때 쓴다.
 	 */
 	public BusinessException(ErrorCode errorCode, String message) {
-		this(errorCode, message, null);
+		this(errorCode, message, null, null);
 	}
 
 	/**
 	 * @param cause 원인 예외. 로그에만 남고 응답에는 포함되지 않는다.
 	 */
 	public BusinessException(ErrorCode errorCode, Throwable cause) {
-		this(errorCode, errorCode.message(), cause);
+		this(errorCode, errorCode.message(), cause, null);
 	}
 
-	private BusinessException(ErrorCode errorCode, String message, @Nullable Throwable cause) {
+	/**
+	 * @param retryAfter 다시 요청할 수 있을 때까지 남은 시간. 응답의 {@code Retry-After} 헤더로 나간다.
+	 */
+	public BusinessException(ErrorCode errorCode, Duration retryAfter) {
+		this(errorCode, errorCode.message(), null, retryAfter);
+	}
+
+	private BusinessException(ErrorCode errorCode, String message, @Nullable Throwable cause,
+			@Nullable Duration retryAfter) {
 		super(message, cause);
 		this.errorCode = errorCode;
+		this.retryAfter = retryAfter;
 	}
 
 	public ErrorCode getErrorCode() {
 		return errorCode;
+	}
+
+	public @Nullable Duration getRetryAfter() {
+		return retryAfter;
 	}
 
 }
