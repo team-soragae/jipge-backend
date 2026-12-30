@@ -17,9 +17,12 @@ import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.soragae.jipge.domain.auth.token.TurnTokenService;
 import com.soragae.jipge.domain.conversation.dto.CardPayload;
@@ -138,7 +141,7 @@ public class TurnService {
 	/**
 	 * 턴을 접수한다. 같은 {@code clientMessageId}로 다시 오면 새 턴을 만들지 않고 처음 접수한 턴을 돌려준다(NFR-029).
 	 *
-	 * <p>접수한 턴은 결과와 관계없이 하루 사용량에 1회로 센다. 거부한 요청과 재전송은 세지 않는다(NFR-036).
+	 * <p>접수한 턴은 하루 사용량에 1회로 세고, 실패하거나 중단되면 돌려준다. 거부한 요청과 재전송은 세지 않는다(NFR-036).
 	 *
 	 * @param memberId 세션 JWT에서 꺼낸 회원 ID
 	 * @throws BusinessException {@link CommonErrorCode#NOT_FOUND}·{@link CommonErrorCode#FORBIDDEN_RESOURCE}: 대화 확인 실패.
@@ -168,7 +171,7 @@ public class TurnService {
 		if (input.expectedStateVersion() != null && input.expectedStateVersion() != conversation.getStateVersion()) {
 			throw new BusinessException(ConversationErrorCode.STATE_VERSION_CONFLICT);
 		}
-		endStaleRunningTurns(conversationId, now);
+		List<Instant> interrupted = endStaleRunningTurns(conversationId, now);
 
 		Turn turn = this.turnRepository.save(new Turn(Ulids.next(Ulids.TURN_PREFIX, now.toEpochMilli()),
 				conversationId, request.clientMessageId(), input.type(), conversation.getStateVersion(), now));
@@ -186,7 +189,7 @@ public class TurnService {
 		// Valkey 카운터는 트랜잭션과 함께 되돌아가지 않는다. 저장이 실패한 요청을 세지 않도록 DB에 모두 쓴 뒤 마지막에 센다.
 		// 상한을 넘으면 예외로 롤백되어 턴이 남지 않는다.
 		this.entityManager.flush();
-		this.memberQuotaService.consume(memberId);
+		this.memberQuotaService.consume(memberId, now, interrupted);
 		log.info("Turn accepted: turnId={}, conversationId={}, inputType={}", turn.getId(), conversationId,
 				input.type());
 		return response;
@@ -261,6 +264,8 @@ public class TurnService {
 	 * 턴 실패 보고를 저장한다. 실패 전에 이미 보낸 카드와 중단된 답변은 남기고, 대화 상태는 바꾸지 않는다(NFR-007,
 	 * 상태 설계서 6.3절). 이미 끝난 턴이면 아무것도 하지 않는다.
 	 *
+	 * <p>답변 실패는 사용자 잘못이 아니므로 하루 사용량 1회를 돌려준다.
+	 *
 	 * @throws BusinessException {@link CommonErrorCode#NOT_FOUND}: 없는 턴.
 	 */
 	@Transactional
@@ -280,8 +285,29 @@ public class TurnService {
 			locked.conversation().touch(now);
 		}
 		turn.fail(request.code(), toJson(request.trace()), now);
+		refundAfterCommit(locked.conversation().getMemberId(), turn);
 		log.info("Turn failed: turnId={}, code={}, components={}", turnId, request.code(),
 				sizeOf(request.components()));
+	}
+
+	/**
+	 * 실패가 DB에 확정된 뒤 사용량을 돌려준다. 커밋 전에 돌려주면, 커밋이 실패해 보고가 다시 왔을 때 두 번 돌려준다.
+	 * 이미 저장한 실패 보고를 오류로 응답하지 않도록 Valkey 장애는 로그만 남긴다.
+	 */
+	private void refundAfterCommit(long memberId, Turn turn) {
+		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+
+			@Override
+			public void afterCommit() {
+				try {
+					TurnService.this.memberQuotaService.refund(memberId, turn.getStartedAt());
+				}
+				catch (DataAccessException ex) {
+					log.error("Quota refund failed: turnId={}", turn.getId(), ex);
+				}
+			}
+
+		});
 	}
 
 	/** 턴과 그 대화를 잠그고 읽는다. 대화를 잠근 뒤 턴을 다시 읽어, 잠금을 기다리는 동안 바뀐 상태를 반영한다. */
@@ -297,16 +323,21 @@ public class TurnService {
 	/**
 	 * 실행 중 턴이 있으면 접수를 막는다. 다만 보고 없이 제한 시간이 지난 턴은 중단 처리하고 새 턴을 받는다. 작업자가
 	 * 멈췄거나 FastAPI가 재시작한 경우이며, 별도 배치 없이 다음 접수 때 판정한다(상태 설계서 4.2절).
+	 *
+	 * @return 중단 처리한 턴들의 접수 시각
 	 */
-	private void endStaleRunningTurns(String conversationId, Instant now) {
+	private List<Instant> endStaleRunningTurns(String conversationId, Instant now) {
+		List<Instant> interrupted = new ArrayList<>();
 		for (Turn running : this.turnRepository.findByConversationIdAndStatus(conversationId, TurnStatus.RUNNING)) {
 			if (running.getStartedAt().plus(this.properties.runningTurnTimeout()).isAfter(now)) {
 				throw new BusinessException(ConversationErrorCode.TURN_IN_PROGRESS);
 			}
 			running.interrupt(now);
+			interrupted.add(running.getStartedAt());
 			log.warn("Stale running turn interrupted: turnId={}, startedAt={}", running.getId(),
 					running.getStartedAt());
 		}
+		return interrupted;
 	}
 
 	private Message saveAssistantMessage(Turn turn, String content, MessageStatus status, Instant now) {

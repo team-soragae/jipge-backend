@@ -1,6 +1,9 @@
 package com.soragae.jipge.domain.conversation.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -16,11 +19,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -31,6 +36,7 @@ import com.soragae.jipge.domain.member.dto.SocialAccount;
 import com.soragae.jipge.domain.member.entity.AuthProvider;
 import com.soragae.jipge.domain.member.entity.Member;
 import com.soragae.jipge.domain.member.entity.MemberStatus;
+import com.soragae.jipge.domain.member.quota.MemberQuotaService;
 import com.soragae.jipge.domain.member.repository.MemberRepository;
 import com.soragae.jipge.domain.member.service.MemberRegistrationService;
 
@@ -65,6 +71,9 @@ class DailyQuotaFlowTest {
 
 	@Autowired
 	private MemberRepository memberRepository;
+
+	@MockitoSpyBean
+	private MemberQuotaService memberQuotaService;
 
 	private long memberId;
 
@@ -114,15 +123,50 @@ class DailyQuotaFlowTest {
 	}
 
 	@Test
-	void 접수한_턴은_실패해도_1회로_센다() throws Exception {
+	void 답변에_실패하면_한_번만_돌려주고_다시_질문할_수_있다() throws Exception {
+		complete(read(accept("cm-1", "첫 질문"), "turnId"));
+		String failedTurnId = read(accept("cm-2", "두 번째 질문"), "turnId");
+		expectUsedToday(2);
+
+		fail(failedTurnId);
+		fail(failedTurnId);
+		expectUsedToday(1);
+
+		accept("cm-3", "다시 시도").andExpect(status().isCreated());
+		expectUsedToday(2);
+	}
+
+	@Test
+	void 끝난_턴에_온_실패_보고로는_돌려주지_않는다() throws Exception {
 		String turnId = read(accept("cm-1", "첫 질문"), "turnId");
-		mockMvc
-			.perform(post("/internal/v1/turns/{id}/fail", turnId).contentType(MediaType.APPLICATION_JSON)
-				.content("""
-						{"code":"AI_FAILED"}"""))
-			.andExpect(status().isOk());
+		complete(turnId);
+
+		fail(turnId);
 
 		expectUsedToday(1);
+	}
+
+	@Test
+	void 상한을_다_쓴_상태에서_보고_없이_끊긴_턴은_다음_접수_때_돌려준다() throws Exception {
+		complete(read(accept("cm-1", "첫 질문"), "turnId"));
+		String lostTurnId = read(accept("cm-2", "두 번째 질문"), "turnId");
+		jdbcTemplate.update("UPDATE turns SET started_at = started_at - interval '3 minutes' WHERE id = ?",
+				lostTurnId);
+
+		accept("cm-3", "다시 질문").andExpect(status().isCreated());
+
+		expectUsedToday(2);
+	}
+
+	@Test
+	void Valkey_장애로_돌려주지_못해도_실패_보고는_저장한다() throws Exception {
+		String turnId = read(accept("cm-1", "첫 질문"), "turnId");
+		doThrow(new RedisConnectionFailureException("test")).when(memberQuotaService).refund(anyLong(), any());
+
+		fail(turnId);
+
+		assertThat(jdbcTemplate.queryForObject("SELECT status FROM turns WHERE id = ?", String.class, turnId))
+			.isEqualTo("FAILED");
 	}
 
 	@Test
@@ -151,6 +195,14 @@ class DailyQuotaFlowTest {
 
 		assertThat(turnCount()).isZero();
 		expectUsedToday(0);
+	}
+
+	private void fail(String turnId) throws Exception {
+		mockMvc
+			.perform(post("/internal/v1/turns/{id}/fail", turnId).contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"code":"AI_FAILED"}"""))
+			.andExpect(status().isOk());
 	}
 
 	private void complete(String turnId) throws Exception {

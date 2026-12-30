@@ -70,10 +70,10 @@ class MemberQuotaServiceTest {
 		MemberQuotaService quota = quotaAt(DAY, LocalTime.NOON, 2);
 		assertThat(quota.usedToday(this.memberId)).isZero();
 
-		quota.consume(this.memberId);
-		quota.consume(this.memberId);
+		quota.consume(this.memberId, at(DAY, LocalTime.NOON), List.of());
+		quota.consume(this.memberId, at(DAY, LocalTime.NOON), List.of());
 
-		BusinessException exceeded = exceeded(quota);
+		BusinessException exceeded = exceeded(quota, at(DAY, LocalTime.NOON));
 		assertThat(exceeded.getErrorCode()).isEqualTo(MemberErrorCode.QUOTA_EXCEEDED);
 		assertThat(exceeded.getRetryAfter()).isEqualTo(Duration.ofHours(12));
 		assertThat(quota.usedToday(this.memberId)).isEqualTo(2);
@@ -82,26 +82,27 @@ class MemberQuotaServiceTest {
 	@Test
 	void 한국_시간_자정에_새로_센다() {
 		MemberQuotaService beforeMidnight = quotaAt(DAY, LocalTime.of(23, 59, 59), 1);
-		beforeMidnight.consume(this.memberId);
-		assertThat(exceeded(beforeMidnight).getRetryAfter()).isEqualTo(Duration.ofSeconds(1));
+		beforeMidnight.consume(this.memberId, at(DAY, LocalTime.of(23, 59, 59)), List.of());
+		assertThat(exceeded(beforeMidnight, at(DAY, LocalTime.of(23, 59, 59))).getRetryAfter()).isEqualTo(Duration.ofSeconds(1));
 
 		MemberQuotaService midnight = quotaAt(DAY.plusDays(1), LocalTime.MIDNIGHT, 1);
 		assertThat(midnight.usedToday(this.memberId)).isZero();
-		midnight.consume(this.memberId);
+		midnight.consume(this.memberId, at(DAY.plusDays(1), LocalTime.MIDNIGHT), List.of());
 		assertThat(midnight.usedToday(this.memberId)).isEqualTo(1);
 	}
 
 	@Test
 	void UTC_날짜가_바뀌는_오전_9시에는_새로_세지_않는다() {
-		quotaAt(DAY, LocalTime.of(8, 59), 1).consume(this.memberId);
+		MemberQuotaService quota = quotaAt(DAY, LocalTime.NOON, 1);
+		quota.consume(this.memberId, at(DAY, LocalTime.of(8, 59)), List.of());
 
-		assertThat(exceeded(quotaAt(DAY, LocalTime.of(9, 1), 1)).getErrorCode())
+		assertThat(exceeded(quota, at(DAY, LocalTime.of(9, 1))).getErrorCode())
 			.isEqualTo(MemberErrorCode.QUOTA_EXCEEDED);
 	}
 
 	@Test
 	void 카운터는_다음_자정에_만료된다() {
-		quotaAt(DAY, LocalTime.NOON, 5).consume(this.memberId);
+		quotaAt(DAY, LocalTime.NOON, 5).consume(this.memberId, at(DAY, LocalTime.NOON), List.of());
 
 		long untilMidnight = Duration
 			.between(Instant.now(), DAY.plusDays(1).atStartOfDay(SEOUL).toInstant())
@@ -114,7 +115,7 @@ class MemberQuotaServiceTest {
 		MemberQuotaService quota = quotaAt(DAY, LocalTime.NOON, 5);
 		Callable<Boolean> request = () -> {
 			try {
-				quota.consume(this.memberId);
+				quota.consume(this.memberId, at(DAY, LocalTime.NOON), List.of());
 				return true;
 			}
 			catch (BusinessException ex) {
@@ -133,14 +134,62 @@ class MemberQuotaServiceTest {
 		assertThat(quota.usedToday(this.memberId)).isEqualTo(5);
 	}
 
-	private BusinessException exceeded(MemberQuotaService quota) {
+	@Test
+	void 돌려주면_다시_쓸_수_있고_0_아래로는_내려가지_않는다() {
+		MemberQuotaService quota = quotaAt(DAY, LocalTime.NOON, 1);
+		Instant noon = at(DAY, LocalTime.NOON);
+		quota.refund(this.memberId, noon);
+		assertThat(this.redisTemplate.hasKey(key(DAY))).isFalse();
+
+		quota.consume(this.memberId, noon, List.of());
+		quota.refund(this.memberId, noon);
+		quota.refund(this.memberId, noon);
+		assertThat(quota.usedToday(this.memberId)).isZero();
+		assertThat(this.redisTemplate.getExpire(key(DAY))).isPositive();
+
+		quota.consume(this.memberId, noon, List.of());
+		assertThat(exceeded(quota, noon).getErrorCode()).isEqualTo(MemberErrorCode.QUOTA_EXCEEDED);
+	}
+
+	@Test
+	void 자정이_지나_실패해도_접수한_날의_횟수만_돌려준다() {
+		Instant beforeMidnight = at(DAY, LocalTime.of(23, 59));
+		MemberQuotaService nextDay = quotaAt(DAY.plusDays(1), LocalTime.of(0, 1), 5);
+		nextDay.consume(this.memberId, beforeMidnight, List.of());
+		nextDay.consume(this.memberId, at(DAY.plusDays(1), LocalTime.of(0, 1)), List.of());
+
+		nextDay.refund(this.memberId, beforeMidnight);
+
+		assertThat(nextDay.usedToday(this.memberId)).isEqualTo(1);
+		assertThat(this.redisTemplate.opsForValue().get(key(DAY))).isEqualTo("0");
+	}
+
+	@Test
+	void 중단된_질문은_같은_날_것만_돌려준_뒤_센다() {
+		MemberQuotaService quota = quotaAt(DAY, LocalTime.NOON, 1);
+		Instant noon = at(DAY, LocalTime.NOON);
+		quota.consume(this.memberId, noon, List.of());
+
+		assertThatThrownBy(() -> quota.consume(this.memberId, noon, List.of(at(DAY.minusDays(1), LocalTime.NOON))))
+			.isInstanceOf(BusinessException.class);
+		quota.consume(this.memberId, noon, List.of(at(DAY, LocalTime.of(11, 0))));
+
+		assertThat(quota.usedToday(this.memberId)).isEqualTo(1);
+	}
+
+	private BusinessException exceeded(MemberQuotaService quota, Instant acceptedAt) {
 		return Objects
-			.requireNonNull(catchThrowableOfType(BusinessException.class, () -> quota.consume(this.memberId)));
+			.requireNonNull(catchThrowableOfType(BusinessException.class,
+					() -> quota.consume(this.memberId, acceptedAt, List.of())));
 	}
 
 	private MemberQuotaService quotaAt(LocalDate date, LocalTime time, int limit) {
 		return new MemberQuotaService(this.redisTemplate, new QuotaProperties(limit),
-				Clock.fixed(date.atTime(time).atZone(SEOUL).toInstant(), ZoneOffset.UTC));
+				Clock.fixed(at(date, time), ZoneOffset.UTC));
+	}
+
+	private static Instant at(LocalDate date, LocalTime time) {
+		return date.atTime(time).atZone(SEOUL).toInstant();
 	}
 
 	private String key(LocalDate date) {
