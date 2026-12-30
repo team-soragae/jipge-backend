@@ -17,22 +17,36 @@ class ConversationPropertiesTest {
 
 	private static final Duration TIMEOUT = Duration.ofSeconds(150);
 
+	private static final Duration RETENTION = Duration.ofDays(7);
+
+	private static final Duration INTERVAL = Duration.ofHours(1);
+
 	@Test
-	void 기본값은_상태_설계서의_150초와_5턴이다() throws IOException {
+	void 기본값은_실행_상한_150초_최근_5턴_삭제_뒤_7일_보관_1시간마다_정리다() throws IOException {
 		StandardEnvironment environment = new StandardEnvironment();
 		new YamlPropertySourceLoader().load("application", new ClassPathResource("application.yaml"))
 			.forEach(environment.getPropertySources()::addLast);
 
 		assertThat(Binder.get(environment).bind("jipge.conversation", ConversationProperties.class).get())
-			.isEqualTo(new ConversationProperties(TIMEOUT, 5));
+			.isEqualTo(new ConversationProperties(TIMEOUT, 5, RETENTION, INTERVAL));
 	}
 
 	@Test
 	void 시간이나_턴_수가_없거나_0_이하이면_실패한다() {
-		assertThatThrownBy(() -> new ConversationProperties(null, 5)).hasMessageContaining("running-turn-timeout");
-		assertThatThrownBy(() -> new ConversationProperties(Duration.ZERO, 5))
+		assertThatThrownBy(() -> new ConversationProperties(null, 5, RETENTION, INTERVAL))
 			.hasMessageContaining("running-turn-timeout");
-		assertThatThrownBy(() -> new ConversationProperties(TIMEOUT, 0)).hasMessageContaining("recent-turns");
+		assertThatThrownBy(() -> new ConversationProperties(Duration.ZERO, 5, RETENTION, INTERVAL))
+			.hasMessageContaining("running-turn-timeout");
+		assertThatThrownBy(() -> new ConversationProperties(TIMEOUT, 0, RETENTION, INTERVAL))
+			.hasMessageContaining("recent-turns");
+		assertThatThrownBy(() -> new ConversationProperties(TIMEOUT, 5, null, INTERVAL))
+			.hasMessageContaining("deleted-retention");
+		assertThatThrownBy(() -> new ConversationProperties(TIMEOUT, 5, Duration.ZERO, INTERVAL))
+			.hasMessageContaining("deleted-retention");
+		assertThatThrownBy(() -> new ConversationProperties(TIMEOUT, 5, RETENTION, null))
+			.hasMessageContaining("purge-interval");
+		assertThatThrownBy(() -> new ConversationProperties(TIMEOUT, 5, RETENTION, Duration.ZERO))
+			.hasMessageContaining("purge-interval");
 	}
 
 }

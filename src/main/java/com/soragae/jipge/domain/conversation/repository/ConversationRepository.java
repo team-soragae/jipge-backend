@@ -7,8 +7,10 @@ import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.soragae.jipge.domain.conversation.entity.Conversation;
 import com.soragae.jipge.domain.conversation.entity.ConversationStatus;
@@ -40,5 +42,27 @@ public interface ConversationRepository extends JpaRepository<Conversation, Stri
 			order by c.lastMessageAt desc, c.id desc""")
 	List<Conversation> findPageAfter(@Param("memberId") long memberId, @Param("status") ConversationStatus status,
 			@Param("lastMessageAt") Instant lastMessageAt, @Param("id") String id, Pageable pageable);
+
+	/** {@code cutoff}까지 삭제한 대화의 ID를 먼저 삭제한 순으로 읽는다. */
+	@Query("""
+			select c.id from Conversation c
+			where c.status = com.soragae.jipge.domain.conversation.entity.ConversationStatus.DELETED
+			  and c.deletedAt <= :cutoff
+			order by c.deletedAt, c.id""")
+	List<String> findIdsDeletedUntil(@Param("cutoff") Instant cutoff);
+
+	/**
+	 * {@code cutoff}까지 삭제한 대화의 행을 지운다. 딸린 행은 DB가 함께 지운다(ON DELETE CASCADE).
+	 *
+	 * @return 지운 대화 수(0 또는 1)
+	 */
+	@Transactional
+	@Modifying
+	@Query("""
+			delete from Conversation c
+			where c.id = :id
+			  and c.status = com.soragae.jipge.domain.conversation.entity.ConversationStatus.DELETED
+			  and c.deletedAt <= :cutoff""")
+	int purge(@Param("id") String id, @Param("cutoff") Instant cutoff);
 
 }
