@@ -23,6 +23,12 @@ import jakarta.persistence.Table;
 @Table(name = "ui_components")
 public class UiComponent extends AssignedIdEntity {
 
+	/** 위험분석 입력 카드의 유형. 등기부 업로드와 확인에 쓴다(OCR·위험분석 설계서 9.1절). */
+	public static final String RISK_REVIEW_CARD = "RiskReviewCard";
+
+	/** 위험분석 결과 카드의 유형(OCR·위험분석 설계서 9.2절). */
+	public static final String RISK_REPORT_CARD = "RiskReportCard";
+
 	/** {@code fallback_text} 컬럼 길이. */
 	public static final int FALLBACK_TEXT_MAX_LENGTH = 500;
 

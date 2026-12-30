@@ -12,6 +12,7 @@ import com.soragae.jipge.domain.conversation.entity.Message;
 import com.soragae.jipge.domain.conversation.entity.MessageRole;
 import com.soragae.jipge.domain.conversation.entity.Turn;
 import com.soragae.jipge.domain.conversation.entity.UiComponent;
+import com.soragae.jipge.domain.conversation.entity.UiComponentStatus;
 
 /**
  * 읽어 온 비회원 대화. 바꾼 내용은 메모리에만 있다가 {@link GuestConversationStore#save}에서 한 번에 저장된다.
@@ -120,6 +121,24 @@ public final class GuestConversationRecords implements ConversationRecords {
 			.stream()
 			.filter((component) -> componentIds.contains(component.getId()))
 			.toList();
+	}
+
+	@Override
+	public List<UiComponent> findActiveComponents(String type) {
+		return this.data.components()
+			.stream()
+			.filter((component) -> component.getType().equals(type)
+					&& component.getStatus() == UiComponentStatus.ACTIVE)
+			.toList();
+	}
+
+	@Override
+	public Optional<Turn> findTurnOfMessage(String messageId) {
+		return this.data.messages()
+			.stream()
+			.filter((message) -> message.getId().equals(messageId))
+			.findFirst()
+			.flatMap((message) -> findTurn(message.getTurnId()));
 	}
 
 	@Override

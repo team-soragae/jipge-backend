@@ -16,6 +16,7 @@ import com.soragae.jipge.domain.conversation.entity.MessageRole;
 import com.soragae.jipge.domain.conversation.entity.Turn;
 import com.soragae.jipge.domain.conversation.entity.TurnStatus;
 import com.soragae.jipge.domain.conversation.entity.UiComponent;
+import com.soragae.jipge.domain.conversation.entity.UiComponentStatus;
 import com.soragae.jipge.domain.conversation.repository.AnalysisResultRepository;
 import com.soragae.jipge.domain.conversation.repository.ConversationRepository;
 import com.soragae.jipge.domain.conversation.repository.MessageRepository;
@@ -132,6 +133,19 @@ public class MemberConversationStore {
 		public List<UiComponent> findComponents(Collection<String> componentIds) {
 			return MemberConversationStore.this.uiComponentRepository.findByConversationIdAndIdIn(this.conversationId,
 					componentIds);
+		}
+
+		@Override
+		public List<UiComponent> findActiveComponents(String type) {
+			return MemberConversationStore.this.uiComponentRepository
+				.findByConversationIdAndTypeAndStatusOrderBySeqAsc(this.conversationId, type, UiComponentStatus.ACTIVE);
+		}
+
+		@Override
+		public Optional<Turn> findTurnOfMessage(String messageId) {
+			return MemberConversationStore.this.messageRepository.findById(messageId)
+				.map(Message::getTurnId)
+				.flatMap(MemberConversationStore.this.turnRepository::findById);
 		}
 
 		@Override

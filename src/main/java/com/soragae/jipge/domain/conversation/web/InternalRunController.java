@@ -86,6 +86,7 @@ public class InternalRunController {
 
 	@Operation(summary = "실행 완료 보고",
 			description = "탭에서 실행한 Tool 결과를 저장한다. 위험분석이면 riskAnalysis로 이력 요약을 함께 저장한다. "
+					+ "대화에서 시작한 위험분석은 inputComponentId의 카드와 같은 메시지에 결과 카드를 붙이고, 붙일 수 없으면 카드만 생략한다. "
 					+ "같은 보고를 다시 보내면 이미 저장한 결과는 건너뛰고 같은 응답을 준다.")
 	@ApiResponse(responseCode = "201", description = "저장 완료(재전송 포함)")
 	@ApiResponse(responseCode = "403", description = "FORBIDDEN_RESOURCE: 서비스 토큰·실행 토큰 없음·불일치")

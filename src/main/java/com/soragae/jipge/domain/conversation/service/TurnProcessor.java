@@ -43,6 +43,7 @@ import com.soragae.jipge.domain.conversation.store.ConversationRecords;
 import com.soragae.jipge.domain.conversation.support.ConversationProperties;
 import com.soragae.jipge.domain.conversation.support.ConversationStateCodec;
 import com.soragae.jipge.domain.conversation.support.ConversationStates;
+import com.soragae.jipge.domain.conversation.support.ConversationStates.ShownResult;
 import com.soragae.jipge.domain.conversation.support.SensitiveConditions;
 import com.soragae.jipge.domain.conversation.support.Ulids;
 import com.soragae.jipge.domain.member.dto.HousingProfileSnapshot;
@@ -314,8 +315,28 @@ class TurnProcessor {
 		Conversation conversation = records.conversation();
 		return new TurnAcceptResponse(turn.getId(), userMessage.getId(),
 				this.turnTokenService.issue(turn.getId()), subject, profile, conversation.getStateVersion(),
-				this.stateCodec.decode(conversation.getId(), conversation.getState()),
+				ConversationStates.withShownResults(
+						this.stateCodec.decode(conversation.getId(), conversation.getState()), riskReports(records)),
 				recentMessages(records, turn.getId()));
+	}
+
+	/**
+	 * 대화에 붙은 위험분석 결과 카드(OCR·위험분석 설계서 9.4절). 이 카드는 턴 완료 보고가 아니라 실행 완료 보고로 저장되어
+	 * {@code state}에 없으므로, 턴을 시작할 때 합쳐 보내 AI가 보고서를 찾을 수 있게 한다.
+	 */
+	private static List<ShownResult> riskReports(ConversationRecords records) {
+		return records.findActiveComponents(UiComponent.RISK_REPORT_CARD)
+			.stream()
+			.map((card) -> new ShownResult(card.getId(), card.getResultId(), card.getType(),
+					stateVersionOf(records, card)))
+			.toList();
+	}
+
+	/** 카드가 딸린 메시지를 만든 턴의 조건 버전. 실패한 턴은 완료 버전이 없어 접수 때의 버전을 쓴다. */
+	private static int stateVersionOf(ConversationRecords records, UiComponent card) {
+		Turn turn = records.findTurnOfMessage(card.getMessageId())
+			.orElseThrow(() -> new IllegalStateException("Turn is missing: componentId=" + card.getId()));
+		return Objects.requireNonNullElse(turn.getResultStateVersion(), turn.getBaseStateVersion());
 	}
 
 	/** 방금 접수한 턴을 뺀 최근 턴들의 메시지를 오래된 순으로 모은다. 카드는 요약 필드만 담는다. */
