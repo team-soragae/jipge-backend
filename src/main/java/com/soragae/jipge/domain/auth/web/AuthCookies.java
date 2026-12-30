@@ -16,13 +16,14 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * 인증 쿠키를 읽고 쓴다(API 명세 "회원 인증", "리프레시", "로컬 개발").
+ * 인증 쿠키를 읽고 쓴다(API 명세 "회원 인증", "리프레시", "비회원", "로컬 개발").
  *
  * <table>
  *   <tr><th>쿠키</th><th>운영(HTTPS)</th><th>로컬(HTTP)</th><th>Path</th><th>유효 기간</th></tr>
  *   <tr><td>세션 JWT</td><td>{@code __Host-session}</td><td>{@code session}</td><td>{@code /}</td><td>14일</td></tr>
  *   <tr><td>리프레시</td><td>{@code __Secure-refresh}</td><td>{@code refresh}</td><td>{@value #REFRESH_COOKIE_PATH}</td>
  *       <td>14일</td></tr>
+ *   <tr><td>비회원</td><td>{@code __Host-guest}</td><td>{@code guest}</td><td>{@code /}</td><td>24시간</td></tr>
  * </table>
  *
  * <ul>
@@ -46,6 +47,8 @@ public class AuthCookies {
 
 	private static final String REFRESH_COOKIE = "refresh";
 
+	private static final String GUEST_COOKIE = "guest";
+
 	private static final String SAME_SITE = "Lax";
 
 	private final boolean secure;
@@ -54,10 +57,13 @@ public class AuthCookies {
 
 	private final String refreshCookieName;
 
+	private final String guestCookieName;
+
 	public AuthCookies(AuthProperties properties) {
 		this.secure = properties.cookie().secure();
 		this.sessionCookieName = this.secure ? "__Host-" + SESSION_COOKIE : SESSION_COOKIE;
 		this.refreshCookieName = this.secure ? "__Secure-" + REFRESH_COOKIE : REFRESH_COOKIE;
+		this.guestCookieName = this.secure ? "__Host-" + GUEST_COOKIE : GUEST_COOKIE;
 	}
 
 	public String sessionCookieName() {
@@ -74,6 +80,11 @@ public class AuthCookies {
 
 	public Optional<String> readRefresh(HttpServletRequest request) {
 		return read(request, this.refreshCookieName);
+	}
+
+	/** 비회원 쿠키에 담긴 비회원 ID를 읽는다. 세션이 유효한지는 확인하지 않는다. */
+	public Optional<String> readGuest(HttpServletRequest request) {
+		return read(request, this.guestCookieName);
 	}
 
 	/**
@@ -94,7 +105,12 @@ public class AuthCookies {
 		add(response, this.refreshCookieName, value, REFRESH_COOKIE_PATH, maxAge);
 	}
 
-	/** 두 쿠키를 모두 지운다. 브라우저는 이름·Path가 같은 쿠키를 {@code Max-Age=0}으로 받으면 삭제한다. */
+	/** 비회원 쿠키를 쓴다. 로그아웃해도 지우지 않는다. 지우면 로그인과 로그아웃으로 질문 횟수를 되돌릴 수 있다. */
+	public void writeGuest(HttpServletResponse response, String guestId, Duration maxAge) {
+		add(response, this.guestCookieName, guestId, "/", maxAge);
+	}
+
+	/** 회원의 두 쿠키(세션 JWT, 리프레시)를 모두 지운다. 브라우저는 이름·Path가 같은 쿠키를 {@code Max-Age=0}으로 받으면 삭제한다. */
 	public void clear(HttpServletResponse response) {
 		add(response, this.sessionCookieName, "", "/", Duration.ZERO);
 		add(response, this.refreshCookieName, "", REFRESH_COOKIE_PATH, Duration.ZERO);

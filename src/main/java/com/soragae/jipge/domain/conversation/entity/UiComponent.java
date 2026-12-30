@@ -98,6 +98,18 @@ public class UiComponent extends AssignedIdEntity {
 		}
 	}
 
+	/**
+	 * 이 카드를 대신하는 카드의 연결을 잠시 떼어 낸다. 상태는 그대로다. 카드 여러 개를 한 번에 DB에 넣을 때, 아직 없는 카드를
+	 * 가리키지 않게 하려고 쓴다.
+	 *
+	 * @return 떼어 낸 카드 ID. 없었으면 {@code null}이다.
+	 */
+	public @Nullable String detachSupersededBy() {
+		String detached = this.supersededBy;
+		this.supersededBy = null;
+		return detached;
+	}
+
 	@Override
 	public String getId() {
 		return this.id;

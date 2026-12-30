@@ -211,10 +211,11 @@ class RunFlowTest {
 		// when & then: 결과가 없음
 		post("{\"subject\":{\"type\":\"MEMBER\",\"id\":\"%d\"},\"results\":[]}".formatted(memberId))
 			.andExpect(status().isUnprocessableContent());
-		// 회원이 아닌 사용자
-		post("{\"subject\":{\"type\":\"GUEST\",\"id\":\"g_01JEXAMPLE\"},\"results\":[%s]}"
-			.formatted(result(resultId, "recommend_regions")))
+		// 알 수 없는 사용자 종류, 세션이 없는 비회원
+		String unknown = "{\"subject\":{\"type\":\"%s\",\"id\":\"g_01JEXAMPLE\"},\"results\":[%s]}";
+		post(unknown.formatted("ADMIN", result(resultId, "recommend_regions")))
 			.andExpect(status().isUnprocessableContent());
+		post(unknown.formatted("GUEST", result(resultId, "recommend_regions"))).andExpect(status().isGone());
 		// 없는 회원
 		complete(Long.MAX_VALUE, result(resultId, "recommend_regions"), null).andExpect(status().isNotFound());
 		// 위험분석 이력이 보고에 없는 결과를 가리킴

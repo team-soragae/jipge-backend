@@ -11,12 +11,15 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.soragae.jipge.domain.auth.web.CurrentGuest;
 import com.soragae.jipge.domain.auth.web.CurrentMember;
+import com.soragae.jipge.domain.auth.web.CurrentUser;
 import com.soragae.jipge.domain.conversation.dto.ConversationCreatedResponse;
 import com.soragae.jipge.domain.conversation.dto.ConversationDetailResponse;
 import com.soragae.jipge.domain.conversation.dto.ConversationListResponse;
 import com.soragae.jipge.domain.conversation.dto.MessagesResponse;
 import com.soragae.jipge.domain.conversation.service.ConversationService;
+import com.soragae.jipge.domain.conversation.service.GuestConversationService;
 import com.soragae.jipge.global.exception.BusinessException;
 import com.soragae.jipge.global.exception.CommonErrorCode;
 
@@ -26,7 +29,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
- * 대화 API(API 명세 "대화·결과·핀"). 지금은 회원만 쓸 수 있고, 비회원 대화는 #12에서 추가한다.
+ * 대화 API(API 명세 "대화·결과·핀"). 목록과 삭제는 회원만, 나머지는 회원과 비회원이 쓴다.
  */
 @Tag(name = "대화")
 @RestController
@@ -35,19 +38,27 @@ public class ConversationController {
 
 	private final ConversationService conversationService;
 
-	public ConversationController(ConversationService conversationService) {
+	private final GuestConversationService guestConversationService;
+
+	public ConversationController(ConversationService conversationService,
+			GuestConversationService guestConversationService) {
 		this.conversationService = conversationService;
+		this.guestConversationService = guestConversationService;
 	}
 
-	@Operation(summary = "새 대화", description = "새 대화를 만든다. 주거 프로필이 있으면 초기 조건으로 채운다. "
+	@Operation(summary = "새 대화", description = "새 대화를 만든다. 회원은 주거 프로필이 있으면 초기 조건으로 채운다. "
 			+ "질문은 FastAPI의 턴 API로 보낸다.")
 	@ApiResponse(responseCode = "201", description = "대화 생성")
 	@ApiResponse(responseCode = "401", description = "LOGIN_REQUIRED, SESSION_EXPIRED")
 	@ApiResponse(responseCode = "403", description = "TERMS_REQUIRED: 약관 동의 전 회원")
+	@ApiResponse(responseCode = "410", description = "GUEST_EXPIRED: 비회원 세션 만료")
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
-	public ConversationCreatedResponse create(@Parameter(hidden = true) CurrentMember member) {
-		return this.conversationService.create(member.requireActive().memberId());
+	public ConversationCreatedResponse create(@Parameter(hidden = true) CurrentUser user) {
+		return switch (user) {
+			case CurrentMember member -> this.conversationService.create(member.requireActive().memberId());
+			case CurrentGuest guest -> this.guestConversationService.create(guest.guestId());
+		};
 	}
 
 	@Operation(summary = "대화 목록",
@@ -74,10 +85,15 @@ public class ConversationController {
 	@ApiResponse(responseCode = "401", description = "LOGIN_REQUIRED, SESSION_EXPIRED")
 	@ApiResponse(responseCode = "403", description = "FORBIDDEN_RESOURCE: 다른 회원의 대화. TERMS_REQUIRED: 약관 동의 전 회원")
 	@ApiResponse(responseCode = "404", description = "NOT_FOUND: 없거나 삭제된 대화")
+	@ApiResponse(responseCode = "410", description = "GUEST_EXPIRED: 비회원 세션 만료")
 	@GetMapping("/{conversationId}")
-	public ConversationDetailResponse detail(@Parameter(hidden = true) CurrentMember member,
+	public ConversationDetailResponse detail(@Parameter(hidden = true) CurrentUser user,
 			@PathVariable String conversationId) {
-		return this.conversationService.get(member.requireActive().memberId(), conversationId);
+		return switch (user) {
+			case CurrentMember member ->
+				this.conversationService.get(member.requireActive().memberId(), conversationId);
+			case CurrentGuest guest -> this.guestConversationService.get(guest.guestId(), conversationId);
+		};
 	}
 
 	@Operation(summary = "대화 삭제", description = "대화를 삭제한다. 그 대화의 카드를 고정한 핀도 함께 지운다.")
@@ -99,8 +115,9 @@ public class ConversationController {
 	@ApiResponse(responseCode = "403", description = "FORBIDDEN_RESOURCE: 다른 회원의 대화. TERMS_REQUIRED: 약관 동의 전 회원")
 	@ApiResponse(responseCode = "404", description = "NOT_FOUND: 없거나 삭제된 대화")
 	@ApiResponse(responseCode = "422", description = "VALIDATION_FAILED: before·size 범위 오류")
+	@ApiResponse(responseCode = "410", description = "GUEST_EXPIRED: 비회원 세션 만료")
 	@GetMapping("/{conversationId}/messages")
-	public MessagesResponse messages(@Parameter(hidden = true) CurrentMember member,
+	public MessagesResponse messages(@Parameter(hidden = true) CurrentUser user,
 			@PathVariable String conversationId,
 			@Parameter(description = "이 순번보다 앞선 메시지만 조회") @RequestParam(required = false) @Nullable Integer before,
 			@Parameter(description = "조회할 개수(1~100)") @RequestParam(
@@ -108,7 +125,12 @@ public class ConversationController {
 		if (size < 1 || size > ConversationService.MAX_PAGE_SIZE || (before != null && before < 1)) {
 			throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
 		}
-		return this.conversationService.getMessages(member.requireActive().memberId(), conversationId, before, size);
+		return switch (user) {
+			case CurrentMember member ->
+				this.conversationService.getMessages(member.requireActive().memberId(), conversationId, before, size);
+			case CurrentGuest guest ->
+				this.guestConversationService.getMessages(guest.guestId(), conversationId, before, size);
+		};
 	}
 
 }

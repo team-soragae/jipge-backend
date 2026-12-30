@@ -3,9 +3,12 @@ package com.soragae.jipge.domain.auth.service;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 
+import com.soragae.jipge.domain.auth.internal.ForwardedUserHeaders;
 import com.soragae.jipge.domain.auth.token.SessionClaims;
 import com.soragae.jipge.domain.auth.token.SessionTokenService;
+import com.soragae.jipge.domain.auth.web.CurrentGuest;
 import com.soragae.jipge.domain.auth.web.CurrentMember;
+import com.soragae.jipge.domain.auth.web.CurrentUser;
 import com.soragae.jipge.global.exception.BusinessException;
 import com.soragae.jipge.global.exception.CommonErrorCode;
 
@@ -26,6 +29,23 @@ public class SessionAuthenticator {
 
 	public SessionAuthenticator(SessionTokenService sessionTokenService) {
 		this.sessionTokenService = sessionTokenService;
+	}
+
+	/**
+	 * FastAPI가 넘겨준 헤더로 회원 또는 비회원을 확인한다.
+	 *
+	 * <p>{@code Authorization} 헤더가 있으면 항상 회원으로 확인한다. 세션 JWT가 만료·무효면 비회원 ID가 함께 와도 401이며
+	 * 비회원으로 처리하지 않는다(API 명세 "JWT 검증").
+	 *
+	 * @param guestId {@link ForwardedUserHeaders#GUEST_ID} 헤더. 세션이 유효한지는 확인하지 않는다.
+	 * @throws BusinessException {@link #authenticateBearer} 참고. 두 헤더가 모두 없으면
+	 *         {@link CommonErrorCode#LOGIN_REQUIRED}다.
+	 */
+	public CurrentUser authenticate(@Nullable String authorization, @Nullable String guestId) {
+		if (authorization == null && guestId != null && !guestId.isBlank()) {
+			return new CurrentGuest(guestId.strip());
+		}
+		return authenticateBearer(authorization);
 	}
 
 	/**

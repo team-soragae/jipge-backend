@@ -9,7 +9,7 @@ import org.jspecify.annotations.Nullable;
  *
  * <pre>{@code
  * throw new BusinessException(CommonErrorCode.NOT_FOUND);
- * throw new BusinessException(MemberErrorCode.QUOTA_EXCEEDED, "비회원은 질문을 10회까지 할 수 있어요. ...");
+ * throw new BusinessException(GuestErrorCode.QUOTA_EXCEEDED, "비회원은 질문을 10회까지 할 수 있어요. ...", retryAfter);
  * throw new BusinessException(CommonErrorCode.UPSTREAM_UNAVAILABLE, cause); // 원인은 로그에만 남는다
  * }</pre>
  *
@@ -45,6 +45,11 @@ public class BusinessException extends RuntimeException {
 	 */
 	public BusinessException(ErrorCode errorCode, Duration retryAfter) {
 		this(errorCode, errorCode.message(), null, retryAfter);
+	}
+
+	/** 상황별 문구와 다시 요청할 수 있을 때까지 남은 시간을 함께 알릴 때 쓴다. */
+	public BusinessException(ErrorCode errorCode, String message, Duration retryAfter) {
+		this(errorCode, message, null, retryAfter);
 	}
 
 	private BusinessException(ErrorCode errorCode, String message, @Nullable Throwable cause,

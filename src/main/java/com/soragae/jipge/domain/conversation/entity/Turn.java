@@ -129,6 +129,14 @@ public class Turn extends AssignedIdEntity {
 		return this.conversationId;
 	}
 
+	public String getClientMessageId() {
+		return this.clientMessageId;
+	}
+
+	public TurnInputType getInputType() {
+		return this.inputType;
+	}
+
 	public TurnStatus getStatus() {
 		return this.status;
 	}

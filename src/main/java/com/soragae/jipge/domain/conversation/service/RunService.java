@@ -4,7 +4,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -18,11 +20,15 @@ import com.soragae.jipge.domain.conversation.dto.ResultResponse;
 import com.soragae.jipge.domain.conversation.dto.RunCompleteRequest;
 import com.soragae.jipge.domain.conversation.dto.RunCompleteRequest.RiskAnalysisPayload;
 import com.soragae.jipge.domain.conversation.dto.RunCompleteResponse;
+import com.soragae.jipge.domain.conversation.dto.TurnAcceptResponse.Subject;
 import com.soragae.jipge.domain.conversation.entity.AnalysisResult;
 import com.soragae.jipge.domain.conversation.entity.ResultSource;
 import com.soragae.jipge.domain.conversation.entity.RiskAnalysis;
 import com.soragae.jipge.domain.conversation.repository.AnalysisResultRepository;
 import com.soragae.jipge.domain.conversation.repository.RiskAnalysisRepository;
+import com.soragae.jipge.domain.conversation.store.GuestConversationStore;
+import com.soragae.jipge.domain.guest.GuestErrorCode;
+import com.soragae.jipge.domain.guest.GuestSessionService;
 import com.soragae.jipge.domain.member.service.MemberQueryService;
 import com.soragae.jipge.global.exception.BusinessException;
 import com.soragae.jipge.global.exception.CommonErrorCode;
@@ -36,12 +42,10 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>탭 실행은 대화와 턴이 없으므로 결과만 저장한다({@code source = TAB}). 위험분석이면 이력 목록용 요약도 같은
  * 트랜잭션으로 저장한다. 같은 보고가 다시 오면(재시도) 이미 저장한 것은 건너뛰고 같은 응답을 준다.
  *
- * <p>M1 범위에서 하지 않는 것: 비회원 결과 저장(#12).
+ * <p>비회원의 결과는 Valkey에 둔다. 위험분석은 회원만 쓴다(NFR-002).
  */
 @Service
 public class RunService {
-
-	static final String MEMBER_SUBJECT = "MEMBER";
 
 	private static final Logger log = LoggerFactory.getLogger(RunService.class);
 
@@ -51,16 +55,22 @@ public class RunService {
 
 	private final MemberQueryService memberQueryService;
 
+	private final GuestSessionService guestSessionService;
+
+	private final GuestConversationStore guestStore;
+
 	private final JsonMapper jsonMapper;
 
 	private final Clock clock;
 
 	public RunService(AnalysisResultRepository analysisResultRepository,
 			RiskAnalysisRepository riskAnalysisRepository, MemberQueryService memberQueryService,
-			JsonMapper jsonMapper, Clock clock) {
+			GuestSessionService guestSessionService, GuestConversationStore guestStore, JsonMapper jsonMapper, Clock clock) {
 		this.analysisResultRepository = analysisResultRepository;
 		this.riskAnalysisRepository = riskAnalysisRepository;
 		this.memberQueryService = memberQueryService;
+		this.guestSessionService = guestSessionService;
+		this.guestStore = guestStore;
 		this.jsonMapper = jsonMapper;
 		this.clock = clock;
 	}
@@ -74,11 +84,15 @@ public class RunService {
 	 * 실행에는 붙일 곳이 없고, 대화에서 시작한 위험분석({@code conversationId} 있음)의 카드를 어느 메시지·턴에 붙일지는
 	 * 명세에 없다. 탭 화면은 결과 조회 API의 {@code output}으로 그린다.
 	 *
-	 * @throws BusinessException {@link CommonErrorCode#VALIDATION_FAILED}: 회원이 아닌 {@code subject}, 다른 회원의 결과와
-	 *         같은 ID, {@code riskAnalysis}가 가리키는 결과가 보고에 없음. {@link CommonErrorCode#NOT_FOUND}: 없는 회원.
+	 * @throws BusinessException {@link CommonErrorCode#VALIDATION_FAILED}: 알 수 없는 {@code subject}, 비회원의 위험분석, 다른
+	 *         회원의 결과와 같은 ID, {@code riskAnalysis}가 가리키는 결과가 보고에 없음. {@link CommonErrorCode#NOT_FOUND}: 없는 회원.
+	 *         {@link GuestErrorCode#GUEST_EXPIRED}: 비회원 세션 만료.
 	 */
 	@Transactional
 	public RunCompleteResponse complete(RunCompleteRequest request) {
+		if (Subject.GUEST.equals(request.subject().type())) {
+			return completeForGuest(request);
+		}
 		long memberId = memberIdOf(request.subject());
 		if (!this.memberQueryService.exists(memberId)) {
 			throw new BusinessException(CommonErrorCode.NOT_FOUND);
@@ -93,13 +107,7 @@ public class RunService {
 			resultIds.add(result.resultId());
 			AnalysisResult existing = this.analysisResultRepository.findById(result.resultId()).orElse(null);
 			if (existing == null) {
-				this.analysisResultRepository.save(new AnalysisResult(result.resultId(), memberId, null, null,
-						ResultSource.TAB, result.tool(), Objects.requireNonNullElse(result.schemaVersion(), 1),
-						this.jsonMapper.writeValueAsString(result.input()),
-						this.jsonMapper.writeValueAsString(result.output()), result.stateVersion(),
-						result.profileVersion(), Boolean.TRUE.equals(result.isWhatIf()),
-						Objects.requireNonNullElse(result.ruleVersion(), TurnService.NOT_APPLICABLE),
-						Objects.requireNonNullElse(result.dataVersion(), TurnService.NOT_APPLICABLE), now));
+				this.analysisResultRepository.save(toEntity(result, memberId, now));
 			}
 			else if (existing.getMemberId() != memberId) {
 				log.warn("Run completion rejected: result id belongs to another member, resultId={}",
@@ -120,6 +128,43 @@ public class RunService {
 		return new RunCompleteResponse(resultIds);
 	}
 
+	/** 비회원의 탭 실행 결과를 Valkey에 저장한다. 비회원 세션과 함께 만료된다. */
+	private RunCompleteResponse completeForGuest(RunCompleteRequest request) {
+		if (request.riskAnalysis() != null) {
+			log.warn("Run completion rejected: risk analysis is for members only");
+			throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
+		}
+		String guestId = this.guestSessionService.require(request.subject().id()).guestId();
+		Instant now = Instant.now(this.clock);
+		Map<String, AnalysisResult> results = new LinkedHashMap<>();
+		request.results().forEach((result) -> results.putIfAbsent(result.resultId(), toEntity(result, 0, now)));
+		this.guestStore.saveResults(guestId, List.copyOf(results.values()));
+		log.info("Guest run completed: results={}", results.size());
+		return new RunCompleteResponse(List.copyOf(results.keySet()));
+	}
+
+	/** @param memberId 결과의 주인. 비회원은 아직 회원이 아니므로 0이다. */
+	private AnalysisResult toEntity(ResultPayload result, long memberId, Instant now) {
+		return new AnalysisResult(result.resultId(), memberId, null, null, ResultSource.TAB, result.tool(),
+				Objects.requireNonNullElse(result.schemaVersion(), 1),
+				this.jsonMapper.writeValueAsString(result.input()), this.jsonMapper.writeValueAsString(result.output()),
+				result.stateVersion(), result.profileVersion(), Boolean.TRUE.equals(result.isWhatIf()),
+				Objects.requireNonNullElse(result.ruleVersion(), TurnProcessor.NOT_APPLICABLE),
+				Objects.requireNonNullElse(result.dataVersion(), TurnProcessor.NOT_APPLICABLE), now);
+	}
+
+	/**
+	 * 비회원의 결과 상세를 조회한다.
+	 *
+	 * @throws BusinessException {@link GuestErrorCode#GUEST_EXPIRED}: 세션 만료. {@link CommonErrorCode#NOT_FOUND}: 없거나 이
+	 *         비회원의 결과가 아님.
+	 */
+	public ResultResponse getGuestResult(String guestId, String resultId) {
+		this.guestSessionService.require(guestId);
+		return toResponse(this.guestStore.findResult(guestId, resultId)
+			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND)));
+	}
+
 	/**
 	 * 결과 상세를 조회한다. 본인의 결과만 볼 수 있다(NFR-003).
 	 *
@@ -133,6 +178,10 @@ public class RunService {
 		if (result.getMemberId() != memberId) {
 			throw new BusinessException(CommonErrorCode.FORBIDDEN_RESOURCE);
 		}
+		return toResponse(result);
+	}
+
+	private ResultResponse toResponse(AnalysisResult result) {
 		return new ResultResponse(result.getId(), result.getTool(), this.jsonMapper.readTree(result.getInput()),
 				this.jsonMapper.readTree(result.getOutput()), result.isWhatIf(), result.getStateVersion(),
 				result.getRuleVersion(), result.getDataVersion(), result.getCreatedAt());
@@ -172,7 +221,7 @@ public class RunService {
 	}
 
 	private static long memberIdOf(RunCompleteRequest.Subject subject) {
-		if (!MEMBER_SUBJECT.equals(subject.type())) {
+		if (!Subject.MEMBER.equals(subject.type())) {
 			throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
 		}
 		try {

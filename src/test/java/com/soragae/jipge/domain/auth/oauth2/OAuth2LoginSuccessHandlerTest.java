@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.time.Instant;
 import java.util.List;
@@ -19,6 +20,7 @@ import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.security.oauth2.core.oidc.user.OidcUserAuthority;
 
 import com.soragae.jipge.domain.auth.service.AuthSessionService;
+import com.soragae.jipge.domain.auth.service.GuestLoginMigrator;
 import com.soragae.jipge.domain.member.dto.LoginMember;
 import com.soragae.jipge.domain.member.entity.MemberRole;
 import com.soragae.jipge.domain.member.entity.MemberStatus;
@@ -34,7 +36,9 @@ class OAuth2LoginSuccessHandlerTest {
 
 	private final AuthSessionService authSessionService = mock(AuthSessionService.class);
 
-	private final OAuth2LoginSuccessHandler handler = new OAuth2LoginSuccessHandler(authSessionService,
+	private final GuestLoginMigrator guestLoginMigrator = mock(GuestLoginMigrator.class);
+
+	private final OAuth2LoginSuccessHandler handler = new OAuth2LoginSuccessHandler(authSessionService, guestLoginMigrator,
 			new LoginRedirector(new FrontendProperties("")));
 
 	@Test
@@ -48,6 +52,7 @@ class OAuth2LoginSuccessHandlerTest {
 
 		// then
 		verify(authSessionService).start(request, response, 1L, MemberRole.USER, MemberStatus.PENDING);
+		verify(guestLoginMigrator).moveConversation(request, 1L);
 	}
 
 	@Test
@@ -63,6 +68,7 @@ class OAuth2LoginSuccessHandlerTest {
 
 		// then
 		assertThat(response.getRedirectedUrl()).isEqualTo("/login?error=OAUTH_FAILED&returnTo=%2Fchat%2Fc_01");
+		verifyNoInteractions(guestLoginMigrator);
 	}
 
 	@Test
@@ -133,7 +139,7 @@ class OAuth2LoginSuccessHandlerTest {
 	@Test
 	void 프론트엔드_주소가_있으면_전체_주소로_보낸다() throws Exception {
 		// given: 로컬 개발처럼 프론트엔드가 다른 포트에서 실행된다
-		OAuth2LoginSuccessHandler localHandler = new OAuth2LoginSuccessHandler(authSessionService,
+		OAuth2LoginSuccessHandler localHandler = new OAuth2LoginSuccessHandler(authSessionService, guestLoginMigrator,
 				new LoginRedirector(new FrontendProperties("http://localhost:5173")));
 		MockHttpServletResponse response = new MockHttpServletResponse();
 

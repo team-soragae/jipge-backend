@@ -98,6 +98,11 @@ public class AnalysisResult extends AssignedIdEntity {
 		this.createdAt = now;
 	}
 
+	/** 비회원 결과의 주인을 정한다. DB에 저장하기 전에만 부른다. */
+	public void assignTo(long memberId) {
+		this.memberId = memberId;
+	}
+
 	@Override
 	public String getId() {
 		return this.id;

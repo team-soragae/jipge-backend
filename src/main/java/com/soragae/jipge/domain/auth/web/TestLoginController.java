@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.soragae.jipge.domain.auth.oauth2.LoginRedirector;
 import com.soragae.jipge.domain.auth.oauth2.ReturnPaths;
 import com.soragae.jipge.domain.auth.service.AuthSessionService;
+import com.soragae.jipge.domain.auth.service.GuestLoginMigrator;
 import com.soragae.jipge.domain.member.dto.LoginMember;
 import com.soragae.jipge.domain.member.service.TestMemberService;
 import com.soragae.jipge.global.exception.BusinessException;
@@ -27,7 +28,7 @@ import jakarta.servlet.http.HttpServletResponse;
 /**
  * 점검용 테스트 로그인. <b>local 프로필에서만</b> 등록되며, 운영(prod)에서는 이 경로가 없어 404로 응답한다.
  *
- * <p>구글 로그인 콜백과 같은 방식으로 세션 JWT·리프레시 쿠키를 발급하고 프론트엔드 메인 화면으로 보낸다. 구글 개발 키가
+ * <p>구글 로그인 콜백과 같은 방식으로 세션 JWT·리프레시 쿠키를 발급하고 비회원 대화를 옮긴 뒤 프론트엔드 메인 화면으로 보낸다. 구글 개발 키가
  * 없어도 브라우저 주소창에 {@code /api/v1/auth/test-login}을 입력하면 회원으로 로그인된다. API 명세에 없는 개발 전용
  * 경로이며(M1 얇은 연결 점검용, #42), 약관 동의 절차 없이 ACTIVE 회원으로 로그인된다.
  */
@@ -42,12 +43,15 @@ public class TestLoginController {
 
 	private final AuthSessionService authSessionService;
 
+	private final GuestLoginMigrator guestLoginMigrator;
+
 	private final LoginRedirector loginRedirector;
 
 	public TestLoginController(TestMemberService testMemberService, AuthSessionService authSessionService,
-			LoginRedirector loginRedirector) {
+			GuestLoginMigrator guestLoginMigrator, LoginRedirector loginRedirector) {
 		this.testMemberService = testMemberService;
 		this.authSessionService = authSessionService;
+		this.guestLoginMigrator = guestLoginMigrator;
 		this.loginRedirector = loginRedirector;
 	}
 
@@ -65,6 +69,7 @@ public class TestLoginController {
 		}
 		LoginMember member = this.testMemberService.getOrCreate(account);
 		this.authSessionService.start(request, response, member.memberId(), member.role(), member.status());
+		this.guestLoginMigrator.moveConversation(request, member.memberId());
 		log.info("Test login: memberId={}, account={}, newlyRegistered={}", member.memberId(), account,
 				member.newlyRegistered());
 		this.loginRedirector.redirect(request, response, ReturnPaths.DEFAULT_PATH);
