@@ -5,9 +5,12 @@ import java.io.IOException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.stereotype.Component;
 
+import com.soragae.jipge.domain.auth.history.LoginHistoryService;
+import com.soragae.jipge.domain.auth.history.LoginResult;
 import com.soragae.jipge.domain.auth.oauth2.OAuth2LoginFailureHandler.LoginFailure;
 import com.soragae.jipge.domain.auth.service.AuthSessionService;
 import com.soragae.jipge.domain.auth.service.GuestLoginMigrator;
@@ -34,6 +37,8 @@ import jakarta.servlet.http.HttpServletResponse;
  *
  * <p>비회원으로 대화하다 로그인했으면 그 대화를 회원 계정으로 옮긴다({@link GuestLoginMigrator}). 옮기지 못해도 로그인은
  * 진행한다.
+ *
+ * <p>쿠키를 발급했으면 성공, 발급하지 못했으면 실패로 로그인 기록을 남긴다({@link LoginHistoryService}).
  */
 @Component
 public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
@@ -47,19 +52,23 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
 
 	private final GuestLoginMigrator guestLoginMigrator;
 
+	private final LoginHistoryService loginHistoryService;
+
 	private final LoginRedirector loginRedirector;
 
 	public OAuth2LoginSuccessHandler(AuthSessionService authSessionService, GuestLoginMigrator guestLoginMigrator,
-			LoginRedirector loginRedirector) {
+			LoginHistoryService loginHistoryService, LoginRedirector loginRedirector) {
 		this.authSessionService = authSessionService;
 		this.guestLoginMigrator = guestLoginMigrator;
+		this.loginHistoryService = loginHistoryService;
 		this.loginRedirector = loginRedirector;
 	}
 
 	@Override
 	public void onAuthenticationSuccess(HttpServletRequest request, HttpServletResponse response,
 			Authentication authentication) throws IOException {
-		if (!(authentication.getPrincipal() instanceof LoginMemberOidcUser user)) {
+		if (!(authentication instanceof OAuth2AuthenticationToken token)
+				|| !(authentication.getPrincipal() instanceof LoginMemberOidcUser user)) {
 			throw new IllegalStateException("Unexpected social login principal: "
 					+ authentication.getPrincipal().getClass().getName());
 		}
@@ -72,11 +81,15 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
 		}
 		catch (RuntimeException ex) {
 			log.error("Social login failed: could not start session, memberId={}", loginMember.memberId(), ex);
+			this.loginHistoryService.record(request, token.getAuthorizedClientRegistrationId(), loginMember.memberId(),
+					LoginResult.FAIL);
 			this.loginRedirector.redirect(request, response,
 					OAuth2LoginFailureHandler.loginPath(LoginFailure.OAUTH_FAILED, returnTo));
 			return;
 		}
 		this.guestLoginMigrator.moveConversation(request, loginMember.memberId());
+		this.loginHistoryService.record(request, token.getAuthorizedClientRegistrationId(), loginMember.memberId(),
+				LoginResult.SUCCESS);
 
 		log.info("Social login succeeded: memberId={}, status={}, newlyRegistered={}", loginMember.memberId(),
 				loginMember.status(), loginMember.newlyRegistered());

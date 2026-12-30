@@ -9,6 +9,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.soragae.jipge.domain.auth.history.LoginHistoryService;
+import com.soragae.jipge.domain.auth.history.LoginResult;
 import com.soragae.jipge.domain.auth.oauth2.LoginRedirector;
 import com.soragae.jipge.domain.auth.oauth2.ReturnPaths;
 import com.soragae.jipge.domain.auth.service.AuthSessionService;
@@ -28,7 +30,8 @@ import jakarta.servlet.http.HttpServletResponse;
 /**
  * 점검용 테스트 로그인. <b>local 프로필에서만</b> 등록되며, 운영(prod)에서는 이 경로가 없어 404로 응답한다.
  *
- * <p>구글 로그인 콜백과 같은 방식으로 세션 JWT·리프레시 쿠키를 발급하고 비회원 대화를 옮긴 뒤 프론트엔드 메인 화면으로 보낸다. 구글 개발 키가
+ * <p>구글 로그인 콜백과 같은 방식으로 세션 JWT·리프레시 쿠키를 발급하고 비회원 대화 이전과 로그인 기록까지 마친 뒤
+ * 프론트엔드 메인 화면으로 보낸다. 구글 개발 키가
  * 없어도 브라우저 주소창에 {@code /api/v1/auth/test-login}을 입력하면 회원으로 로그인된다. API 명세에 없는 개발 전용
  * 경로이며(M1 얇은 연결 점검용, #42), 약관 동의 절차 없이 ACTIVE 회원으로 로그인된다.
  */
@@ -45,13 +48,17 @@ public class TestLoginController {
 
 	private final GuestLoginMigrator guestLoginMigrator;
 
+	private final LoginHistoryService loginHistoryService;
+
 	private final LoginRedirector loginRedirector;
 
 	public TestLoginController(TestMemberService testMemberService, AuthSessionService authSessionService,
-			GuestLoginMigrator guestLoginMigrator, LoginRedirector loginRedirector) {
+			GuestLoginMigrator guestLoginMigrator, LoginHistoryService loginHistoryService,
+			LoginRedirector loginRedirector) {
 		this.testMemberService = testMemberService;
 		this.authSessionService = authSessionService;
 		this.guestLoginMigrator = guestLoginMigrator;
+		this.loginHistoryService = loginHistoryService;
 		this.loginRedirector = loginRedirector;
 	}
 
@@ -70,6 +77,8 @@ public class TestLoginController {
 		LoginMember member = this.testMemberService.getOrCreate(account);
 		this.authSessionService.start(request, response, member.memberId(), member.role(), member.status());
 		this.guestLoginMigrator.moveConversation(request, member.memberId());
+		// 테스트 회원은 구글 계정으로 가입시킨다(TestMemberService)
+		this.loginHistoryService.record(request, "google", member.memberId(), LoginResult.SUCCESS);
 		log.info("Test login: memberId={}, account={}, newlyRegistered={}", member.memberId(), account,
 				member.newlyRegistered());
 		this.loginRedirector.redirect(request, response, ReturnPaths.DEFAULT_PATH);

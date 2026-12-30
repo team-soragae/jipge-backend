@@ -1,6 +1,5 @@
 package com.soragae.jipge.domain.auth.oauth2;
 
-import java.util.Locale;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -72,12 +71,8 @@ public class MemberOidcUserService implements OAuth2UserService<OidcUserRequest,
 	}
 
 	private static AuthProvider toProvider(String registrationId) {
-		try {
-			return AuthProvider.valueOf(registrationId.toUpperCase(Locale.ROOT));
-		}
-		catch (IllegalArgumentException ex) {
-			throw new OAuth2AuthenticationException(new OAuth2Error(UNSUPPORTED_PROVIDER), ex);
-		}
+		return AuthProvider.fromRegistrationId(registrationId)
+			.orElseThrow(() -> new OAuth2AuthenticationException(new OAuth2Error(UNSUPPORTED_PROVIDER)));
 	}
 
 	private static @Nullable String verifiedEmail(OidcUser oidcUser) {

@@ -19,6 +19,8 @@ import org.springframework.security.oauth2.core.oidc.OidcIdToken;
 import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.security.oauth2.core.oidc.user.OidcUserAuthority;
 
+import com.soragae.jipge.domain.auth.history.LoginHistoryService;
+import com.soragae.jipge.domain.auth.history.LoginResult;
 import com.soragae.jipge.domain.auth.service.AuthSessionService;
 import com.soragae.jipge.domain.auth.service.GuestLoginMigrator;
 import com.soragae.jipge.domain.member.dto.LoginMember;
@@ -38,8 +40,10 @@ class OAuth2LoginSuccessHandlerTest {
 
 	private final GuestLoginMigrator guestLoginMigrator = mock(GuestLoginMigrator.class);
 
+	private final LoginHistoryService loginHistoryService = mock(LoginHistoryService.class);
+
 	private final OAuth2LoginSuccessHandler handler = new OAuth2LoginSuccessHandler(authSessionService, guestLoginMigrator,
-			new LoginRedirector(new FrontendProperties("")));
+			loginHistoryService, new LoginRedirector(new FrontendProperties("")));
 
 	@Test
 	void 약관_동의_전_회원에게도_로그인_상태를_시작한다() throws Exception {
@@ -53,6 +57,7 @@ class OAuth2LoginSuccessHandlerTest {
 		// then
 		verify(authSessionService).start(request, response, 1L, MemberRole.USER, MemberStatus.PENDING);
 		verify(guestLoginMigrator).moveConversation(request, 1L);
+		verify(loginHistoryService).record(request, "google", 1L, LoginResult.SUCCESS);
 	}
 
 	@Test
@@ -69,6 +74,7 @@ class OAuth2LoginSuccessHandlerTest {
 		// then
 		assertThat(response.getRedirectedUrl()).isEqualTo("/login?error=OAUTH_FAILED&returnTo=%2Fchat%2Fc_01");
 		verifyNoInteractions(guestLoginMigrator);
+		verify(loginHistoryService).record(request, "google", 1L, LoginResult.FAIL);
 	}
 
 	@Test
@@ -140,7 +146,7 @@ class OAuth2LoginSuccessHandlerTest {
 	void 프론트엔드_주소가_있으면_전체_주소로_보낸다() throws Exception {
 		// given: 로컬 개발처럼 프론트엔드가 다른 포트에서 실행된다
 		OAuth2LoginSuccessHandler localHandler = new OAuth2LoginSuccessHandler(authSessionService, guestLoginMigrator,
-				new LoginRedirector(new FrontendProperties("http://localhost:5173")));
+				loginHistoryService, new LoginRedirector(new FrontendProperties("http://localhost:5173")));
 		MockHttpServletResponse response = new MockHttpServletResponse();
 
 		// when
