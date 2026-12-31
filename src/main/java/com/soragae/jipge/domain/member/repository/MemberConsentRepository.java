@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import com.soragae.jipge.domain.member.entity.MemberConsent;
+import com.soragae.jipge.domain.member.entity.Terms;
 import com.soragae.jipge.domain.member.entity.TermsType;
 
 /**
@@ -19,6 +20,10 @@ public interface MemberConsentRepository extends JpaRepository<MemberConsent, Lo
 	/** 회원이 동의한 약관 버전의 ID. 철회한 동의는 뺀다. */
 	@Query("select c.terms.id from MemberConsent c where c.member.id = :memberId and c.revokedAt is null")
 	Set<Long> findTermsIdsByMemberId(@Param("memberId") long memberId);
+
+	/** 회원이 동의한 약관 버전. 철회한 동의는 뺀다. */
+	@Query("select t from MemberConsent c join c.terms t where c.member.id = :memberId and c.revokedAt is null")
+	List<Terms> findTermsByMemberId(@Param("memberId") long memberId);
 
 	/** 회원의 약관 버전 동의 기록. 철회한 기록도 찾는다. */
 	Optional<MemberConsent> findByMemberIdAndTermsId(long memberId, long termsId);

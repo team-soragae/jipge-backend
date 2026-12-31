@@ -1,5 +1,7 @@
 package com.soragae.jipge.domain.member.service;
 
+import java.util.List;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,11 +26,14 @@ public class MemberQueryService {
 
 	private final MemberQuotaService memberQuotaService;
 
+	private final ConsentService consentService;
+
 	public MemberQueryService(MemberRepository memberRepository, MemberProfileRepository memberProfileRepository,
-			MemberQuotaService memberQuotaService) {
+			MemberQuotaService memberQuotaService, ConsentService consentService) {
 		this.memberRepository = memberRepository;
 		this.memberProfileRepository = memberProfileRepository;
 		this.memberQuotaService = memberQuotaService;
+		this.consentService = consentService;
 	}
 
 	/** 회원이 있는지 확인한다. 탈퇴한 회원은 행이 없다. */
@@ -51,6 +56,7 @@ public class MemberQueryService {
 			.orElseThrow(() -> new IllegalStateException("Member profile is missing: memberId=" + memberId));
 		return new MeResponse(memberId, profile.getNickname(), profile.getEmail(), profile.getProfileImageUrl(),
 				member.getRole(), member.getStatus(), member.isOnboardingCompleted(),
+				member.isActive() ? this.consentService.findReconsentTermsIds(memberId) : List.of(),
 				new MeResponse.Usage(this.memberQuotaService.dailyLimit(),
 						this.memberQuotaService.usedToday(memberId)));
 	}

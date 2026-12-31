@@ -44,7 +44,8 @@ import com.soragae.jipge.global.exception.CommonErrorCode;
  *
  * <p>선택 약관(민감정보)은 가입 단계와 관계없으며, 철회하면 저장한 소득·자산을 함께 지운다.
  *
- * <p>[확인] 약관이 개정되어도 이미 가입을 마친 회원에게 다시 동의를 받지는 않는다. 재동의 정책이 정해지면 추가한다.
+ * <p>필수 약관이 개정되면 이미 가입한 회원에게 다시 동의를 받는다. 받아야 할 약관은 {@link #findReconsentTermsIds}로 알리고
+ * 화면이 동의 화면으로 안내한다. 가입 단계를 되돌리거나 API를 막지는 않는다.
  */
 @Service
 public class ConsentService {
@@ -74,6 +75,24 @@ public class ConsentService {
 	@Transactional(readOnly = true)
 	public List<TermsResponse> getTerms() {
 		return termsInEffect().stream().map(TermsResponse::from).toList();
+	}
+
+	/**
+	 * 개정되어 다시 동의를 받아야 하는 필수 약관. 같은 유형의 이전 버전에는 동의했지만 시행 중인 버전에는 동의하지 않은
+	 * 것이다. 동의 기록이 없는 점검용 테스트 회원은 대상이 아니다.
+	 *
+	 * @return 시행 중인 약관 버전의 ID. 없으면 빈 목록이다.
+	 */
+	@Transactional(readOnly = true)
+	public List<Long> findReconsentTermsIds(long memberId) {
+		List<Terms> agreed = this.memberConsentRepository.findTermsByMemberId(memberId);
+		Set<Long> agreedIds = agreed.stream().map(Terms::getId).collect(Collectors.toSet());
+		Set<TermsType> agreedTypes = agreed.stream().map(Terms::getType).collect(Collectors.toSet());
+		return termsInEffect().stream()
+			.filter((terms) -> terms.isRequired() && agreedTypes.contains(terms.getType()))
+			.map((terms) -> Objects.requireNonNull(terms.getId()))
+			.filter((id) -> !agreedIds.contains(id))
+			.toList();
 	}
 
 	/**
