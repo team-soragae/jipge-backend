@@ -16,7 +16,8 @@ class ConversationStateCodecTest {
 	private static final String STATE = """
 			{"conditions":{"budget":{"monthlyRentMaxKrw":600000},"income":{"householdMonthlyKrw":2512345},
 			"asset":{"generalKrw":31234567,"ownsHome":false},
-			"originHousehold":{"size":4,"monthlyIncomeKrw":6123456,"totalAssetsKrw":412345678}},
+			"originHousehold":{"size":4,"monthlyIncomeKrw":6123456,"totalAssetsKrw":412345678},
+			"benefit":{"basicLivelihoodRecipient":true,"housingBenefitRentKrw":298765}},
 			"shownResults":[],"pendingQuestion":null,"summary":null,"profileSaveAsked":["income.householdMonthlyKrw"]}""";
 
 	private final JsonMapper jsonMapper = new JsonMapper();
@@ -25,12 +26,13 @@ class ConversationStateCodecTest {
 			jsonMapper);
 
 	@Test
-	void 소득_자산_원가구만_암호화하고_되돌리면_원래_상태와_같다() {
+	void 소득_자산_원가구_수급_정보만_암호화하고_되돌리면_원래_상태와_같다() {
 		JsonNode state = jsonMapper.readTree(STATE);
 
 		String stored = codec.encode("c_1", state);
 
-		assertThat(stored).doesNotContain("2512345", "31234567", "ownsHome", "6123456", "412345678")
+		assertThat(stored)
+			.doesNotContain("2512345", "31234567", "ownsHome", "6123456", "412345678", "basicLivelihood", "298765")
 			.contains("\"monthlyRentMaxKrw\":600000");
 		assertThat(codec.decode("c_1", stored)).isEqualTo(state);
 		// 넘겨받은 상태는 바꾸지 않는다
