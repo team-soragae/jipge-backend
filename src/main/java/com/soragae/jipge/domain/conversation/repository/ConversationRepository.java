@@ -51,6 +51,13 @@ public interface ConversationRepository extends JpaRepository<Conversation, Stri
 	List<Conversation> findPageAfter(@Param("memberId") long memberId, @Param("status") ConversationStatus status,
 			@Param("lastMessageAt") Instant lastMessageAt, @Param("id") String id, Pageable pageable);
 
+	boolean existsByMemberId(long memberId);
+
+	/** 회원의 모든 대화를 다른 회원 행으로 옮긴다. 삭제하고 정리를 기다리는 대화도 옮긴다. */
+	@Modifying(flushAutomatically = true)
+	@Query("update Conversation c set c.memberId = :toId where c.memberId = :fromId")
+	int moveAll(@Param("fromId") long fromId, @Param("toId") long toId);
+
 	/** {@code cutoff}까지 삭제한 대화의 ID를 먼저 삭제한 순으로 읽는다. */
 	@Query("""
 			select c.id from Conversation c

@@ -1,11 +1,14 @@
 package com.soragae.jipge.domain.member.repository;
 
+import java.time.Instant;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.soragae.jipge.domain.member.entity.Member;
 
@@ -23,5 +26,19 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select m from Member m where m.id = :id")
 	Optional<Member> findByIdForUpdate(@Param("id") long id);
+
+	/**
+	 * {@code cutoff}까지 만든 익명 보관용 행을 지운다. 대화는 DB가 함께 지운다(ON DELETE CASCADE). 실제 회원은 가입할 때
+	 * 로그인 수단을 한 트랜잭션으로 저장하므로, 로그인 수단이 없는 행은 탈퇴할 때 만든 행뿐이다.
+	 *
+	 * @return 지운 행 수
+	 */
+	@Transactional
+	@Modifying
+	@Query("""
+			delete from Member m
+			where m.createdAt <= :cutoff
+			  and not exists (select 1 from MemberIdentity i where i.member = m)""")
+	int deleteAnonymousCreatedUntil(@Param("cutoff") Instant cutoff);
 
 }

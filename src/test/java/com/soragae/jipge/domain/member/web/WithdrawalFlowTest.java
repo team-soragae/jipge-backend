@@ -40,12 +40,13 @@ import com.soragae.jipge.domain.member.entity.Member;
 import com.soragae.jipge.domain.member.repository.MemberRepository;
 import com.soragae.jipge.domain.member.service.ConsentService;
 import com.soragae.jipge.domain.member.service.MemberRegistrationService;
+import com.soragae.jipge.domain.member.service.MemberWithdrawalService;
 
 import jakarta.servlet.http.Cookie;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 탈퇴하면 회원 데이터와 로그인 상태가 모두 지워지는지 실제 필터 체인과 DB로 검증한다(REQ-006, D-13. jipge-infra DB·Valkey
+ * 탈퇴하면 대화만 익명으로 남고 회원 데이터와 로그인 상태가 모두 지워지는지 실제 필터 체인과 DB로 검증한다(REQ-006, D-13. jipge-infra DB·Valkey
  * 필요). 값은 모두 합성 데이터다.
  */
 @SpringBootTest
@@ -94,6 +95,9 @@ class WithdrawalFlowTest {
 	@Autowired
 	private MemberRepository memberRepository;
 
+	@Autowired
+	private MemberWithdrawalService memberWithdrawalService;
+
 	private final List<Long> createdMemberIds = new ArrayList<>();
 
 	@AfterEach
@@ -103,7 +107,7 @@ class WithdrawalFlowTest {
 	}
 
 	@Test
-	void 탈퇴하면_회원_데이터가_모두_삭제되고_다른_회원의_데이터는_남는다() throws Exception {
+	void 탈퇴하면_대화만_익명으로_남고_나머지는_삭제되며_다른_회원의_데이터는_남는다() throws Exception {
 		// given: 두 회원 모두 소득·자산, 대화, 카드, 핀, 위험분석 이력까지 가지고 있다
 		long memberId = registerActive(newAccount());
 		long otherId = registerActive(newAccount());
@@ -115,14 +119,58 @@ class WithdrawalFlowTest {
 		// when
 		mockMvc.perform(delete(ME).cookie(login(memberId).session())).andExpect(status().isNoContent());
 
-		// then: 회원 ID로 찾을 수 없는 하위 행도 남지 않는다
+		// then: 탈퇴한 회원의 번호로는 아무것도 찾을 수 없다
+		long anonymousId = ownerOf(saved.conversationId());
+		createdMemberIds.add(anonymousId);
+		assertThat(anonymousId).isNotIn(memberId, otherId);
 		assertThat(countRows(memberId)).allSatisfy((table, count) -> assertThat(count).as(table).isZero());
+		// 대화와 대화에서 만든 결과만 남고 개인정보, 핀, 위험분석 이력은 남지 않는다
+		assertThat(countRows(anonymousId)).containsAllEntriesOf(Map.ofEntries(Map.entry("members", 1),
+				Map.entry("member_profiles", 0), Map.entry("member_identities", 0), Map.entry("member_consents", 0),
+				Map.entry("housing_profiles", 0), Map.entry("pins", 0), Map.entry("risk_analyses", 0),
+				Map.entry("conversations", 1), Map.entry("turns", 1), Map.entry("messages", 2),
+				Map.entry("ui_components", 2), Map.entry("analysis_results", 1)));
+		assertThat(resultIdOf(saved.componentId())).isEqualTo(saved.chatResultId());
+		assertThat(resultIdOf(saved.riskCardId())).isNull();
+		assertThat(countById("analysis_results", saved.riskResultId())).isZero();
+		assertThat(countRows(otherId)).isEqualTo(otherBefore);
+	}
+
+	@Test
+	void 탈퇴하고_2주가_지나면_남긴_대화도_삭제한다() throws Exception {
+		long memberId = registerActive(newAccount());
+		SavedIds saved = fillMemberData(memberId);
+		mockMvc.perform(delete(ME).cookie(login(memberId).session())).andExpect(status().isNoContent());
+		long anonymousId = ownerOf(saved.conversationId());
+		createdMemberIds.add(anonymousId);
+		long activeId = registerActive(newAccount());
+		backdate(activeId, "15 days");
+
+		backdate(anonymousId, "13 days 23 hours");
+		memberWithdrawalService.purgeExpired();
+		assertThat(countById("conversations", saved.conversationId())).isEqualTo(1);
+
+		backdate(anonymousId, "14 days 1 minute");
+		memberWithdrawalService.purgeExpired();
+		assertThat(countRows(anonymousId)).allSatisfy((table, count) -> assertThat(count).as(table).isZero());
 		assertThat(countById("turns", saved.turnId())).isZero();
 		assertThat(countById("ui_components", saved.componentId())).isZero();
-		assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages WHERE conversation_id = ?",
-				Integer.class, saved.conversationId()))
-			.isZero();
-		assertThat(countRows(otherId)).isEqualTo(otherBefore);
+		// 가입한 지 2주가 넘은 실제 회원은 지우지 않는다
+		assertThat(memberRepository.existsById(activeId)).isTrue();
+	}
+
+	@Test
+	void 대화가_없으면_익명_보관용_행을_만들지_않는다() throws Exception {
+		long memberId = registerActive(newAccount());
+		Cookie session = login(memberId).session();
+		String countAnonymous = "SELECT count(*) FROM members m WHERE NOT EXISTS "
+				+ "(SELECT 1 FROM member_identities i WHERE i.member_id = m.id)";
+		Integer before = jdbcTemplate.queryForObject(countAnonymous, Integer.class);
+
+		mockMvc.perform(delete(ME).cookie(session)).andExpect(status().isNoContent());
+
+		assertThat(memberRepository.existsById(memberId)).isFalse();
+		assertThat(jdbcTemplate.queryForObject(countAnonymous, Integer.class)).isEqualTo(before);
 	}
 
 	@Test
@@ -243,7 +291,13 @@ class WithdrawalFlowTest {
 				  "unknownCount":0,"confirmedData":{}}}"""
 			.formatted(memberId, result(riskResultId, "analyze_risk"), riskResultId))
 			.andExpect(status().isCreated());
-		return new SavedIds(conversationId, turnId, componentId);
+		// 대화에서 시작한 위험분석의 결과 카드. 대화 밖의 결과를 가리킨다
+		String riskCardId = newId("cmp_");
+		jdbcTemplate.update("""
+				INSERT INTO ui_components (id, conversation_id, message_id, result_id, type, props, fallback_text, seq)
+				SELECT ?, conversation_id, message_id, ?, 'RiskReportCard', '{}', '위험분석 결과', 2
+				FROM ui_components WHERE id = ?""", riskCardId, riskResultId, componentId);
+		return new SavedIds(conversationId, turnId, componentId, chatResultId, riskCardId, riskResultId);
 	}
 
 	private Map<String, Integer> countRows(long memberId) {
@@ -251,6 +305,20 @@ class WithdrawalFlowTest {
 		MEMBER_ROWS.forEach((table, condition) -> counts.put(table, jdbcTemplate
 			.queryForObject("SELECT count(*) FROM " + table + " WHERE " + condition, Integer.class, memberId)));
 		return counts;
+	}
+
+	private long ownerOf(String conversationId) {
+		return Objects.requireNonNull(jdbcTemplate.queryForObject("SELECT member_id FROM conversations WHERE id = ?",
+				Long.class, conversationId));
+	}
+
+	private String resultIdOf(String componentId) {
+		return jdbcTemplate.queryForObject("SELECT result_id FROM ui_components WHERE id = ?", String.class,
+				componentId);
+	}
+
+	private void backdate(long memberId, String age) {
+		jdbcTemplate.update("UPDATE members SET created_at = now() - CAST(? AS interval) WHERE id = ?", age, memberId);
 	}
 
 	private int countById(String table, String id) {
@@ -281,7 +349,8 @@ class WithdrawalFlowTest {
 	}
 
 	/** 회원 행이 지워진 뒤에도 하위 행이 남았는지 확인할 ID. */
-	private record SavedIds(String conversationId, String turnId, String componentId) {
+	private record SavedIds(String conversationId, String turnId, String componentId, String chatResultId,
+			String riskCardId, String riskResultId) {
 	}
 
 }

@@ -4,6 +4,7 @@ import java.util.Collection;
 import java.util.List;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -27,5 +28,13 @@ public interface UiComponentRepository extends JpaRepository<UiComponent, String
 	/** 대화에서 유형과 상태가 같은 카드를 순번 순으로 읽는다. */
 	List<UiComponent> findByConversationIdAndTypeAndStatusOrderBySeqAsc(String conversationId, String type,
 			UiComponentStatus status);
+
+	/** 회원의 대화 밖 결과(위험분석 등)를 가리키는 카드에서 결과 연결만 뺀다. 연결이 남으면 그 결과를 지울 수 없다. */
+	@Modifying(flushAutomatically = true)
+	@Query("""
+			update UiComponent c set c.resultId = null
+			where c.resultId in (
+			  select r.id from AnalysisResult r where r.memberId = :memberId and r.conversationId is null)""")
+	int detachResultsOutsideConversations(@Param("memberId") long memberId);
 
 }

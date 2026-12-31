@@ -70,8 +70,9 @@ public class MeController {
 		this.memberUpdateService.update(member.requireActive().memberId(), request);
 	}
 
-	@Operation(summary = "탈퇴", description = "회원 데이터(프로필, 소득·자산, 대화, 핀, 위험분석 이력)를 즉시 삭제하고, 모든 기기에서 "
-			+ "로그아웃하며 인증 쿠키를 지운다. 복구할 수 없다. 같은 구글 계정으로 다시 로그인하면 새 계정이 된다.")
+	@Operation(summary = "탈퇴", description = "회원 데이터(프로필, 소득·자산, 핀, 위험분석 이력)를 즉시 삭제하고, 모든 기기에서 "
+			+ "로그아웃하며 인증 쿠키를 지운다. 복구할 수 없다. 같은 구글 계정으로 다시 로그인하면 새 계정이 된다. "
+			+ "외부 테스트 기간의 대화는 계정과 연결을 끊고 2주 동안 보관한 뒤 삭제한다.")
 	@ApiResponse(responseCode = "204", description = "탈퇴 완료")
 	@ApiResponse(responseCode = "401", description = "LOGIN_REQUIRED, SESSION_EXPIRED")
 	@ApiResponse(responseCode = "403", description = "TERMS_REQUIRED: 약관 동의 전 회원")

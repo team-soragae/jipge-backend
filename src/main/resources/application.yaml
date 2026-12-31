@@ -85,6 +85,11 @@ jipge:
   quota:
     # 회원 한 명이 하루(한국 시간 자정 기준)에 할 수 있는 AI 질문 수(NFR-036, D-39)
     member-daily: 50
+  withdrawal:
+    # 외부 테스트 전용: 탈퇴한 회원의 대화를 익명으로 남겨 두는 기간. 지나면 정리 작업이 영구히 지운다
+    conversation-retention: 14d
+    # 정리 작업을 실행하는 주기. 서버가 켜지고 한 주기가 지난 뒤 처음 실행한다
+    purge-interval: 1h
   guest:
     # 비회원 세션·대화를 유지하는 시간(D-16). 만든 때부터 세며 써도 늘어나지 않는다. 비회원 쿠키의 유효 기간도 같다
     session-ttl: 24h
