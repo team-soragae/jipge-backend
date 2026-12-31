@@ -85,7 +85,7 @@ public class HousingProfile {
 	private @Nullable Boolean householdHead;
 
 	@Enumerated(EnumType.STRING)
-	@Column(name = "marital_status", length = 10)
+	@Column(name = "marital_status", length = 20)
 	private @Nullable MaritalStatus maritalStatus;
 
 	@Column(name = "car_value")

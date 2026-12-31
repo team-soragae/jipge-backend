@@ -3,7 +3,6 @@ package com.soragae.jipge.domain.conversation.support;
 import java.util.regex.Pattern;
 
 import com.soragae.jipge.domain.member.dto.HousingProfileSnapshot;
-import com.soragae.jipge.domain.member.entity.MaritalStatus;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.JsonNodeFactory;
@@ -23,7 +22,6 @@ import tools.jackson.databind.node.ObjectNode;
  *       ({@code region.sigunguCodes})다.</li>
  *   <li>출생연도: 조건은 생년월일({@code person.birthDate})이다.</li>
  *   <li>총자산: 조건은 자동차를 빼고 부채를 빼지 않은 일반재산({@code asset.generalKrw})이다.</li>
- *   <li>혼인 상태 {@link MaritalStatus#SINGLE}: 조건은 미혼과 이혼·사별을 구분한다.</li>
  *   <li>현재 거주지: 조건은 임차 주택의 위치({@code lease.sigunguCode})다.</li>
  *   <li>세대주 여부: 정해진 조건 경로가 없다.</li>
  * </ul>
@@ -61,8 +59,8 @@ public final class InitialConditions {
 		if (profile.carValue() != null) {
 			group(conditions, "asset").put("carValueKrw", profile.carValue());
 		}
-		if (profile.maritalStatus() == MaritalStatus.MARRIED) {
-			group(conditions, "person").put("maritalStatus", "MARRIED");
+		if (profile.maritalStatus() != null) {
+			group(conditions, "person").put("maritalStatus", profile.maritalStatus().name());
 		}
 		return conditions;
 	}
