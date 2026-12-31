@@ -14,7 +14,7 @@ import com.soragae.jipge.domain.member.entity.AuthProvider;
  * @param providerUid 제공자가 발급한 계정 고유 ID(구글은 ID 토큰의 {@code sub})
  * @param name 계정 이름. 제공자가 주지 않으면 {@code null}이다.
  * @param email 제공자가 소유를 확인한 이메일. 확인되지 않았거나 없으면 {@code null}이다.
- * @param profileImageUrl 프로필 이미지 주소. 없으면 {@code null}이다.
+ * @param profileImageUrl 프로필 이미지 주소. 저장하지 않는다. 없으면 {@code null}이다.
  */
 public record SocialAccount(AuthProvider provider, String providerUid, @Nullable String name, @Nullable String email,
 		@Nullable String profileImageUrl) {

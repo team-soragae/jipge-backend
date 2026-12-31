@@ -76,7 +76,7 @@ class MemberRegistrationServiceTest {
 		MemberProfile profile = memberProfileRepository.findById(registered.memberId()).orElseThrow();
 		assertThat(profile.getNickname()).isEqualTo("홍길동");
 		assertThat(profile.getEmail()).isEqualTo("hong@example.com");
-		assertThat(profile.getProfileImageUrl()).isEqualTo("https://lh3.googleusercontent.com/a/photo");
+		assertThat(profile.getProfileImageUrl()).as("수집하지 않는다").isNull();
 	}
 
 	@Test
@@ -106,20 +106,17 @@ class MemberRegistrationServiceTest {
 	}
 
 	@Test
-	void 컬럼_길이를_넘는_이메일과_이미지_주소는_저장하지_않는다() {
+	void 컬럼_길이를_넘는_이메일은_저장하지_않는다() {
 		// given
 		String longEmail = "a".repeat(MemberRegistrationService.EMAIL_MAX_LENGTH) + "@example.com";
-		String longImageUrl = "https://example.com/"
-				+ "a".repeat(MemberRegistrationService.PROFILE_IMAGE_URL_MAX_LENGTH);
 
 		// when
-		LoginMember registered = memberRegistrationService.register(googleAccount("홍길동", longEmail, longImageUrl));
+		LoginMember registered = memberRegistrationService.register(googleAccount("홍길동", longEmail, null));
 		entityManager.clear();
 
 		// then
 		MemberProfile profile = memberProfileRepository.findById(registered.memberId()).orElseThrow();
 		assertThat(profile.getEmail()).isNull();
-		assertThat(profile.getProfileImageUrl()).isNull();
 	}
 
 	@ParameterizedTest
