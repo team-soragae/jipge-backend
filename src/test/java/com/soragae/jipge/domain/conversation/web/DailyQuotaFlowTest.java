@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Duration;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -20,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -75,6 +77,9 @@ class DailyQuotaFlowTest {
 	@MockitoSpyBean
 	private MemberQuotaService memberQuotaService;
 
+	@Autowired
+	private StringRedisTemplate redisTemplate;
+
 	private long memberId;
 
 	private String jwt;
@@ -102,6 +107,21 @@ class DailyQuotaFlowTest {
 	void cleanUp() {
 		deviceSessionStore.deleteAll(memberId);
 		memberRepository.deleteById(memberId);
+	}
+
+	@Test
+	void 분당_상한을_넘으면_429와_남은_시간을_주고_하루_횟수는_세지_않는다() throws Exception {
+		redisTemplate.opsForValue().set("quota:member-minute:" + memberId, "10", Duration.ofSeconds(30));
+
+		String retryAfter = accept("cm-1", "첫 질문").andExpect(status().isTooManyRequests())
+			.andExpect(jsonPath("$.code").value("RATE_LIMITED"))
+			.andReturn()
+			.getResponse()
+			.getHeader(HttpHeaders.RETRY_AFTER);
+
+		assertThat(Long.parseLong(Objects.requireNonNull(retryAfter))).isBetween(1L, 30L);
+		assertThat(turnCount()).isZero();
+		expectUsedToday(0);
 	}
 
 	@Test

@@ -30,6 +30,8 @@ public class MemberQuotaService {
 
 	static final String KEY_PREFIX = "quota:member:";
 
+	static final String MINUTE_KEY_PREFIX = "quota:member-minute:";
+
 	private static final ZoneId ZONE = ZoneId.of("Asia/Seoul");
 
 	/**
@@ -54,6 +56,22 @@ public class MemberQuotaService {
 			return 1
 			""", Long.class);
 
+	/**
+	 * ARGV: 1분 상한. 첫 질문부터 60초 동안 센다. 세었으면 0, 상한에 이르렀으면 다시 셀 때까지 남은 시간(ms)을 돌려준다.
+	 */
+	private static final RedisScript<Long> CONSUME_MINUTE_SCRIPT = RedisScript.of("""
+			local used = tonumber(redis.call('GET', KEYS[1]) or '0')
+			if used >= tonumber(ARGV[1]) then
+			  return math.max(1, redis.call('PTTL', KEYS[1]))
+			end
+			if used == 0 then
+			  redis.call('SET', KEYS[1], 1, 'EX', 60)
+			else
+			  redis.call('INCR', KEYS[1])
+			end
+			return 0
+			""", Long.class);
+
 	private final StringRedisTemplate redisTemplate;
 
 	private final QuotaProperties properties;
@@ -64,6 +82,20 @@ public class MemberQuotaService {
 		this.redisTemplate = redisTemplate;
 		this.properties = properties;
 		this.clock = clock;
+	}
+
+	/**
+	 * 1분 동안의 질문 수를 세고 제한한다(외부 테스트 전용). 서버 부하를 막는 제한이라 답변에 실패해도 돌려주지 않는다.
+	 *
+	 * @throws BusinessException {@link MemberErrorCode#RATE_LIMITED}: 1분 상한을 모두 썼다. 다시 질문할 수 있을 때까지
+	 *         남은 시간을 {@code Retry-After}로 알린다.
+	 */
+	public void consumeMinute(long memberId) {
+		Long waitMillis = this.redisTemplate.execute(CONSUME_MINUTE_SCRIPT, List.of(MINUTE_KEY_PREFIX + memberId),
+				Integer.toString(this.properties.memberPerMinute()));
+		if (waitMillis != null && waitMillis > 0) {
+			throw new BusinessException(MemberErrorCode.RATE_LIMITED, Duration.ofMillis(waitMillis));
+		}
 	}
 
 	/**

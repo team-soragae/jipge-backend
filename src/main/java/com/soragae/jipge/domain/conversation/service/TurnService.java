@@ -80,6 +80,7 @@ public class TurnService {
 	 *         {@link ConversationErrorCode#STATE_VERSION_CONFLICT}: {@code expectedStateVersion}이 현재 버전과 다름.
 	 *         {@link CommonErrorCode#VALIDATION_FAILED}: {@code input} 형식 오류.
 	 *         {@link MemberErrorCode#QUOTA_EXCEEDED}: 하루 질문 상한 초과.
+	 *         {@link MemberErrorCode#RATE_LIMITED}: 1분 질문 상한 초과(외부 테스트 전용).
 	 */
 	@Transactional
 	public TurnAcceptResponse accept(long memberId, String conversationId, TurnAcceptRequest request) {
@@ -98,6 +99,7 @@ public class TurnService {
 		// 상한을 넘으면 예외로 롤백되어 턴이 남지 않는다.
 		records.flush();
 		Turn turn = accepted.turn();
+		this.memberQuotaService.consumeMinute(memberId);
 		this.memberQuotaService.consume(memberId, turn.getStartedAt(),
 				accepted.interrupted().stream().map(Turn::getStartedAt).toList());
 		log.info("Turn accepted: turnId={}, conversationId={}, inputType={}", turn.getId(), conversationId,

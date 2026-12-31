@@ -19,7 +19,10 @@ public enum MemberErrorCode implements ErrorCode {
 	PROFILE_VERSION_CONFLICT(HttpStatus.CONFLICT, "프로필이 방금 바뀌었어요. 다시 불러올게요."),
 
 	/** 회원이 하루 질문 상한을 모두 썼다(NFR-036). */
-	QUOTA_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "오늘 질문 가능 횟수를 모두 사용했어요. 내일 다시 이용해주세요.");
+	QUOTA_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "오늘 질문 가능 횟수를 모두 사용했어요. 내일 다시 이용해주세요."),
+
+	/** 회원이 1분 질문 상한을 넘었다(외부 테스트 전용). [확인] 명세에 없는 코드와 문구다. */
+	RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "질문을 너무 빠르게 보내고 있어요. 잠시 후 다시 시도해주세요.");
 
 	private final HttpStatus status;
 

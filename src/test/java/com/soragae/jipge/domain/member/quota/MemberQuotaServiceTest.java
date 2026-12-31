@@ -51,18 +51,19 @@ class MemberQuotaServiceTest {
 
 	@AfterEach
 	void cleanUp() {
-		this.redisTemplate.delete(List.of(key(DAY), key(DAY.plusDays(1))));
+		this.redisTemplate.delete(List.of(key(DAY), key(DAY.plusDays(1)), minuteKey()));
 	}
 
 	@Test
-	void 기본_상한은_하루_50회이고_0_이하는_거부한다() throws IOException {
+	void 외부_테스트의_기본_상한은_하루_30회_1분_10회이고_0_이하는_거부한다() throws IOException {
 		StandardEnvironment environment = new StandardEnvironment();
 		new YamlPropertySourceLoader().load("application", new ClassPathResource("application.yaml"))
 			.forEach(environment.getPropertySources()::addLast);
 
 		assertThat(Binder.get(environment).bind("jipge.quota", QuotaProperties.class).get())
-			.isEqualTo(new QuotaProperties(50));
-		assertThatThrownBy(() -> new QuotaProperties(0)).hasMessageContaining("member-daily");
+			.isEqualTo(new QuotaProperties(30, 10));
+		assertThatThrownBy(() -> new QuotaProperties(0, 10)).hasMessageContaining("member-daily");
+		assertThatThrownBy(() -> new QuotaProperties(30, 0)).hasMessageContaining("member-per-minute");
 	}
 
 	@Test
@@ -177,6 +178,30 @@ class MemberQuotaServiceTest {
 		assertThat(quota.usedToday(this.memberId)).isEqualTo(1);
 	}
 
+	@Test
+	void 분당_상한을_넘으면_남은_시간을_알리고_시간이_지나면_다시_센다() {
+		MemberQuotaService quota = quotaAt(DAY, LocalTime.NOON, 30);
+		for (int i = 0; i < 3; i++) {
+			quota.consumeMinute(this.memberId);
+		}
+
+		BusinessException limited = Objects.requireNonNull(
+				catchThrowableOfType(BusinessException.class, () -> quota.consumeMinute(this.memberId)));
+		assertThat(limited.getErrorCode()).isEqualTo(MemberErrorCode.RATE_LIMITED);
+		assertThat(limited.getRetryAfter()).isBetween(Duration.ofSeconds(50), Duration.ofSeconds(60));
+		assertThat(this.redisTemplate.opsForValue().get(minuteKey())).isEqualTo("3");
+		assertThat(quota.usedToday(this.memberId)).isZero();
+
+		// 60초가 지나 키가 만료된 상황
+		this.redisTemplate.delete(minuteKey());
+		quota.consumeMinute(this.memberId);
+		assertThat(this.redisTemplate.opsForValue().get(minuteKey())).isEqualTo("1");
+	}
+
+	private String minuteKey() {
+		return MemberQuotaService.MINUTE_KEY_PREFIX + this.memberId;
+	}
+
 	private BusinessException exceeded(MemberQuotaService quota, Instant acceptedAt) {
 		return Objects
 			.requireNonNull(catchThrowableOfType(BusinessException.class,
@@ -184,7 +209,7 @@ class MemberQuotaServiceTest {
 	}
 
 	private MemberQuotaService quotaAt(LocalDate date, LocalTime time, int limit) {
-		return new MemberQuotaService(this.redisTemplate, new QuotaProperties(limit),
+		return new MemberQuotaService(this.redisTemplate, new QuotaProperties(limit, 3),
 				Clock.fixed(at(date, time), ZoneOffset.UTC));
 	}
 

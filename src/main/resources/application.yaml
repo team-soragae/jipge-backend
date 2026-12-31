@@ -83,8 +83,10 @@ jipge:
     # 정리 작업을 실행하는 주기. 서버가 켜지고 한 주기가 지난 뒤 처음 실행한다
     purge-interval: 1h
   quota:
-    # 회원 한 명이 하루(한국 시간 자정 기준)에 할 수 있는 AI 질문 수(NFR-036, D-39)
-    member-daily: 50
+    # 회원 한 명이 하루(한국 시간 자정 기준)에 할 수 있는 AI 질문 수(NFR-036, D-39). 외부 테스트 값이며 운영은 50이다
+    member-daily: 30
+    # 회원 한 명이 1분에 할 수 있는 AI 질문 수. 외부 테스트 전용이다
+    member-per-minute: 10
   withdrawal:
     # 외부 테스트 전용: 탈퇴한 회원의 대화를 익명으로 남겨 두는 기간. 지나면 정리 작업이 영구히 지운다
     conversation-retention: 14d

@@ -81,7 +81,7 @@ class MeControllerTest {
 			.andExpect(jsonPath("$.status").value("PENDING"))
 			.andExpect(jsonPath("$.onboardingCompleted").value(false))
 			.andExpect(jsonPath("$.reconsentTermsIds").isEmpty())
-			.andExpect(jsonPath("$.usage.dailyLimit").value(50))
+			.andExpect(jsonPath("$.usage.dailyLimit").value(30))
 			.andExpect(jsonPath("$.usage.usedToday").value(0));
 	}
 
