@@ -215,11 +215,19 @@ public class GuestConversationStore {
 	}
 
 	/**
-	 * 로그인할 때 회원 계정으로 옮길 대화를 고른다. 마지막으로 질문한 대화 하나다. 질문한 적이 없으면 빈 값이다.
+	 * 로그인할 때 회원 계정으로 옮길 대화를 고른다(D-16의 "현재 대화"). 로그인을 누를 때 보고 있던 대화이며, 알 수 없거나
+	 * 질문한 적이 없는 대화면 마지막으로 질문한 대화다. 둘 다 없으면 빈 값이다.
 	 *
-	 * <p>[확인] 명세에는 "현재 대화"만 있어 정한 값이다. 기준이 바뀌면 이 메서드만 바꾼다.
+	 * @param viewedId 보고 있던 대화 ID. 다른 비회원이나 회원의 대화 ID여도 찾지 못할 뿐 안전하다.
 	 */
-	public Optional<GuestConversationRecords> findConversationToMove(String guestId) {
+	public Optional<GuestConversationRecords> findConversationToMove(String guestId, @Nullable String viewedId) {
+		if (viewedId != null) {
+			Optional<GuestConversationRecords> viewed = find(guestId, viewedId)
+				.filter((records) -> !records.data().turns().isEmpty());
+			if (viewed.isPresent()) {
+				return viewed;
+			}
+		}
 		Object conversationId = this.redisTemplate.opsForHash()
 			.get(GuestSessionService.key(guestId), "lastConversation");
 		return (conversationId == null) ? Optional.empty() : find(guestId, conversationId.toString());

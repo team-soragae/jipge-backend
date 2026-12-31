@@ -191,13 +191,14 @@ class TurnFlowTest {
 	}
 
 	@Test
-	void 카드_제출값은_소득과_자산만_빼고_저장한다() throws Exception {
+	void 카드_제출값은_소득_자산과_수급_정보를_빼고_저장한다() throws Exception {
 		Cookie session = loginActiveMember();
 
 		assertThat(storedPayload(session, """
 				{"type":"onboarding","expectedStateVersion":0,"conditions":{"budget":{"monthlyRentMaxKrw":600000},
 				 "income":{"householdMonthlyKrw":2512345},"asset":{"generalKrw":31234567},
-				 "originHousehold":{"monthlyIncomeKrw":6123456}}}""")).isEqualTo(jsonMapper.readTree("""
+				 "originHousehold":{"monthlyIncomeKrw":6123456},
+				 "benefit":{"basicLivelihoodRecipient":true}}}""")).isEqualTo(jsonMapper.readTree("""
 				{"type":"onboarding","expectedStateVersion":0,"conditions":{"budget":{"monthlyRentMaxKrw":600000}}}"""));
 		assertThat(storedPayload(session, """
 				{"type":"action","name":"conditions.update","expectedStateVersion":0,
@@ -231,7 +232,7 @@ class TurnFlowTest {
 	}
 
 	@Test
-	void 새_카드가_대신하는_이전_카드는_이전_조건_카드가_된다() throws Exception {
+	void 새_카드가_대신하는_이전_카드는_이전_조건_카드가_되고_핀_목록에도_표시된다() throws Exception {
 		// given: 첫 턴에서 카드를 받았다
 		Cookie session = loginActiveMember();
 		String conversationId = createConversation(session);
@@ -239,6 +240,11 @@ class TurnFlowTest {
 		complete(turnIdOf(accept(session, conversationId, "cm-1", "추천해줘")),
 				completion("첫 추천", EMPTY_STATE, 0, card(oldCard, null, "[]"), null))
 			.andExpect(status().isOk());
+		mockMvc
+			.perform(post("/api/v1/me/pins").cookie(session)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"componentId\":\"" + oldCard + "\"}"))
+			.andExpect(status().isCreated());
 
 		// when: 조건을 바꿔 다시 계산한 카드가 이전 카드를 대신한다
 		String newCard = newId("cmp_");
@@ -250,23 +256,91 @@ class TurnFlowTest {
 		mockMvc.perform(get("/api/v1/conversations/{id}/messages", conversationId).cookie(session))
 			.andExpect(jsonPath("$.messages[1].components[0].status").value("SUPERSEDED"))
 			.andExpect(jsonPath("$.messages[3].components[0].status").value("ACTIVE"));
+		mockMvc.perform(get("/api/v1/me/pins").cookie(session))
+			.andExpect(jsonPath("$[0].componentId").value(oldCard))
+			.andExpect(jsonPath("$[0].status").value("SUPERSEDED"));
 	}
 
 	@Test
-	void 결과_없이_온_결과_카드는_결과_연결만_빼고_저장한다() throws Exception {
-		// given: M1 목업은 results[] 없이 카드만 보낸다
+	void 완료_보고의_카드가_없는_결과를_가리키면_저장하지_않는다() throws Exception {
+		// given
 		Cookie session = loginActiveMember();
 		String conversationId = createConversation(session);
 		String turnId = turnIdOf(accept(session, conversationId, "cm-1", "추천해줘"));
 
 		// when
 		complete(turnId, completion("추천", EMPTY_STATE, 0, card(newId("cmp_"), newId("res_"), "[]"), null))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+		// then: 답변도 남지 않고, 턴은 실행 중이라 실패 보고로 끝낼 수 있다
+		mockMvc.perform(get("/api/v1/conversations/{id}/messages", conversationId).cookie(session))
+			.andExpect(jsonPath("$.messages.length()").value(1));
+		fail(turnId, card(newId("cmp_"), newId("res_"), "[]"), "").andExpect(status().isOk());
+	}
+
+	@Test
+	void 완료_보고의_카드는_이전_턴에서_저장한_본인_결과를_가리킬_수_있다() throws Exception {
+		// given
+		Cookie session = loginActiveMember();
+		String conversationId = createConversation(session);
+		String resultId = newId("res_");
+		complete(turnIdOf(accept(session, conversationId, "cm-1", "추천해줘")),
+				completion("추천", EMPTY_STATE, 0, null, result(resultId)))
+			.andExpect(status().isOk());
+
+		// when & then: 같은 결과를 다시 보내도 건너뛰고 카드를 연결한다
+		complete(turnIdOf(accept(session, conversationId, "cm-2", "다시 보여줘")),
+				completion("다시", EMPTY_STATE, 0, card(newId("cmp_"), resultId, "[]"), result(resultId)))
+			.andExpect(status().isOk());
+		mockMvc.perform(get("/api/v1/conversations/{id}/messages", conversationId).cookie(session))
+			.andExpect(jsonPath("$.messages[3].components[0].resultId").value(resultId));
+	}
+
+	@Test
+	void 완료_보고에_다른_회원의_결과와_같은_ID가_있으면_저장하지_않는다() throws Exception {
+		// given
+		Cookie owner = loginActiveMember();
+		String resultId = newId("res_");
+		complete(turnIdOf(accept(owner, createConversation(owner), "cm-1", "추천해줘")),
+				completion("추천", EMPTY_STATE, 0, null, result(resultId)))
+			.andExpect(status().isOk());
+		Cookie other = loginActiveMember();
+		String conversationId = createConversation(other);
+		String turnId = turnIdOf(accept(other, conversationId, "cm-1", "추천해줘"));
+
+		// when & then
+		complete(turnId, completion("추천", EMPTY_STATE, 0, card(newId("cmp_"), resultId, "[]"), result(resultId)))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+		mockMvc.perform(get("/api/v1/conversations/{id}/messages", conversationId).cookie(other))
+			.andExpect(jsonPath("$.messages.length()").value(1));
+	}
+
+	@Test
+	void 실패_보고의_카드가_쓸_수_없는_결과를_가리키면_결과_연결만_빼고_저장한다() throws Exception {
+		// given: 하나는 없는 결과, 하나는 다른 회원의 결과를 가리킨다
+		Cookie owner = loginActiveMember();
+		String othersResult = newId("res_");
+		complete(turnIdOf(accept(owner, createConversation(owner), "cm-1", "추천해줘")),
+				completion("추천", EMPTY_STATE, 0, null, result(othersResult)))
+			.andExpect(status().isOk());
+		Cookie session = loginActiveMember();
+		String conversationId = createConversation(session);
+		String turnId = turnIdOf(accept(session, conversationId, "cm-1", "추천해줘"));
+
+		// when
+		fail(turnId, card(newId("cmp_"), newId("res_"), "[]") + "," + card(newId("cmp_"), othersResult, "[]"),
+				result(othersResult))
 			.andExpect(status().isOk());
 
 		// then
 		mockMvc.perform(get("/api/v1/conversations/{id}/messages", conversationId).cookie(session))
+			.andExpect(jsonPath("$.messages[1].status").value("PARTIAL"))
+			.andExpect(jsonPath("$.messages[1].components.length()").value(2))
 			.andExpect(jsonPath("$.messages[1].components[0].resultId").isEmpty())
-			.andExpect(jsonPath("$.messages[1].components[0].fallbackText").value("추천 지역 1곳"));
+			.andExpect(jsonPath("$.messages[1].components[0].fallbackText").value("추천 지역 1곳"))
+			.andExpect(jsonPath("$.messages[1].components[1].resultId").isEmpty());
 	}
 
 	@Test
@@ -437,6 +511,13 @@ class TurnFlowTest {
 		return mockMvc.perform(post("/internal/v1/turns/{id}/complete", turnId)
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(body));
+	}
+
+	private ResultActions fail(String turnId, String cards, String results) throws Exception {
+		return mockMvc.perform(post("/internal/v1/turns/{id}/fail", turnId).contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{"code":"AI_FAILED","retryable":true,"partialText":"답변을 만들다가","components":[%s],"results":[%s],
+					 "trace":{}}""".formatted(cards, results)));
 	}
 
 	/** jipge-ai가 보내는 완료 보고와 같은 형식(trace·timings는 빈 객체). */

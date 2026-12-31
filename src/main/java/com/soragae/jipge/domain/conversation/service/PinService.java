@@ -64,8 +64,9 @@ public class PinService {
 			// 카드가 지워지면 핀도 함께 지워지므로(ON DELETE CASCADE) 핀이 있으면 카드도 있다.
 			UiComponent component = Objects.requireNonNull(components.get(pin.getComponentId()));
 			return new PinResponse(Objects.requireNonNull(pin.getId()), component.getId(),
-					component.getConversationId(), component.getType(),
-					this.jsonMapper.readTree(component.getProps()), pin.getPinnedAt());
+					component.getConversationId(), component.getType(), component.getSchemaVersion(),
+					this.jsonMapper.readTree(component.getProps()), component.getFallbackText(), component.getStatus(),
+					pin.getPinnedAt());
 		}).toList();
 	}
 

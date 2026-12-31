@@ -178,17 +178,20 @@ class GuestFlowTest {
 
 		// 완료 보고를 다시 보내도 한 번만 저장한다
 		String oldCard = newId("cmp_");
+		String oldResult = newId("res_");
+		client.complete(turnId, "답변", EMPTY_STATE, 0, "[" + card(oldCard, oldResult, "[]") + "]", "[]")
+			.andExpect(status().isUnprocessableContent());
 		JsonNode done = client.read(client.complete(turnId, "답변", EMPTY_STATE, 0,
-				"[" + card(oldCard, newId("res_"), "[]") + "]", "[]").andExpect(status().isOk()));
+				"[" + card(oldCard, oldResult, "[]") + "]", "[" + result(oldResult) + "]").andExpect(status().isOk()));
 		assertThat(client.read(client.complete(turnId, "다른 답변").andExpect(status().isOk()))).isEqualTo(done);
 
 		// 새 카드는 이전 카드를 대신한다
 		client.complete(client.acceptedTurnId(guest, conversationId, "cm-2"), "답변 2", EMPTY_STATE, 0,
-				"[" + card(newId("cmp_"), newId("res_"), "[\"" + oldCard + "\"]") + "]", "[]").andExpect(status().isOk());
+				"[" + card(newId("cmp_"), oldResult, "[\"" + oldCard + "\"]") + "]", "[]").andExpect(status().isOk());
 		client.getAs(guest, "/api/v1/conversations/{id}/messages", conversationId)
 			.andExpect(jsonPath("$.messages.length()").value(4))
 			.andExpect(jsonPath("$.messages[1].components[0].status").value("SUPERSEDED"))
-			.andExpect(jsonPath("$.messages[1].components[0].resultId").isEmpty())
+			.andExpect(jsonPath("$.messages[1].components[0].resultId").value(oldResult))
 			.andExpect(jsonPath("$.messages[3].components[0].status").value("ACTIVE"));
 
 		// 실패하면 중단된 답변을 남기고, 늦은 완료 보고는 받지 않는다

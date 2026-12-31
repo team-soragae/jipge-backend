@@ -38,13 +38,13 @@ public class RiskAnalysisController {
 	@ApiResponse(responseCode = "200", description = "이력 목록")
 	@ApiResponse(responseCode = "401", description = "LOGIN_REQUIRED, SESSION_EXPIRED")
 	@ApiResponse(responseCode = "403", description = "TERMS_REQUIRED: 약관 동의 전 회원")
-	@ApiResponse(responseCode = "422", description = "VALIDATION_FAILED: 1보다 작은 size, 잘못된 cursor")
+	@ApiResponse(responseCode = "422", description = "VALIDATION_FAILED: size 범위 오류, 잘못된 cursor")
 	@GetMapping
 	public RiskAnalysisListResponse list(@Parameter(hidden = true) CurrentMember member,
 			@Parameter(description = "앞 쪽 응답의 nextCursor") @RequestParam(required = false) @Nullable String cursor,
-			@Parameter(description = "조회할 개수") @RequestParam(
+			@Parameter(description = "조회할 개수(1~100)") @RequestParam(
 					defaultValue = "" + RiskAnalysisService.DEFAULT_LIST_SIZE) int size) {
-		if (size < 1) {
+		if (size < 1 || size > RiskAnalysisService.MAX_LIST_SIZE) {
 			throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
 		}
 		return this.riskAnalysisService.list(member.requireActive().memberId(), cursor, size);

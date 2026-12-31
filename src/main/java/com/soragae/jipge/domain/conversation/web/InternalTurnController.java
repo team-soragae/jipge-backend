@@ -99,7 +99,9 @@ public class InternalTurnController {
 	@ApiResponse(responseCode = "404", description = "NOT_FOUND: 없는 턴")
 	@ApiResponse(responseCode = "409",
 			description = "STATE_VERSION_CONFLICT: baseStateVersion 불일치. TURN_NOT_RUNNING: 이미 실패·중단된 턴")
-	@ApiResponse(responseCode = "422", description = "VALIDATION_FAILED: state·카드 검사 실패. 재시도하지 않는다.")
+	@ApiResponse(responseCode = "422",
+			description = "VALIDATION_FAILED: state·카드 검사 실패, 카드가 가리키는 결과가 없음, 다른 회원의 결과와 같은 "
+					+ "resultId. 재시도하지 않는다.")
 	@ApiResponse(responseCode = "403", description = "FORBIDDEN_RESOURCE: 서비스 토큰·턴 토큰 없음·불일치")
 	@AllowedCaller(ServiceCaller.AI_WORKER)
 	@PostMapping("/turns/{turnId}/complete")
@@ -112,8 +114,8 @@ public class InternalTurnController {
 	}
 
 	@Operation(summary = "턴 실패 보고",
-			description = "턴을 실패로 끝낸다. 이미 보낸 카드와 중단된 답변은 저장하고 대화 상태는 바꾸지 않는다. 이미 끝난 "
-					+ "턴이면 아무것도 하지 않고 200으로 응답한다.")
+			description = "턴을 실패로 끝낸다. 이미 보낸 카드와 중단된 답변은 저장하고 대화 상태는 바꾸지 않는다. 쓸 수 없는 "
+					+ "결과를 가리키는 카드는 결과 연결만 빼고 저장한다. 이미 끝난 턴이면 아무것도 하지 않고 200으로 응답한다.")
 	@ApiResponse(responseCode = "200", description = "처리 완료")
 	@ApiResponse(responseCode = "404", description = "NOT_FOUND: 없는 턴")
 	@ApiResponse(responseCode = "403", description = "FORBIDDEN_RESOURCE: 서비스 토큰·턴 토큰 없음·불일치")

@@ -23,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
@@ -79,6 +80,9 @@ class ConsentFlowTest {
 
 	@Autowired
 	private ConsentService consentService;
+
+	@Autowired
+	private JdbcTemplate jdbcTemplate;
 
 	private final List<Long> createdMemberIds = new ArrayList<>();
 
@@ -203,6 +207,41 @@ class ConsentFlowTest {
 			.andExpect(jsonPath("$.memberStatus").value("ACTIVE"));
 		assertThat(memberRepository.findById(memberId).orElseThrow().getStatus()).isEqualTo(MemberStatus.ACTIVE);
 		assertThat(memberConsentRepository.findTermsIdsByMemberId(memberId)).hasSize(3);
+	}
+
+	@Test
+	void 필수_약관이_개정되면_가입한_회원에게_다시_동의받을_약관을_알려_준다() throws Exception {
+		// given: 가입을 마친 회원과, 그 뒤에 시행된 이용약관 새 버전
+		long memberId = registerPendingMember();
+		Cookie active = Objects.requireNonNull(agree(login(memberId), answers(true, true, true)).andReturn()
+			.getResponse()
+			.getCookie(SESSION_COOKIE));
+		mockMvc.perform(get("/api/v1/me").cookie(active)).andExpect(jsonPath("$.reconsentTermsIds").isEmpty());
+		String version = "test-" + UUID.randomUUID().toString().substring(0, 8);
+		long revisedId = Objects.requireNonNull(jdbcTemplate.queryForObject("""
+				INSERT INTO terms (type, version, required, content_url, effective_at)
+				VALUES ('SERVICE', ?, true, '/terms/service', now() - interval '1 second') RETURNING id""", Long.class,
+				version));
+		try {
+			// when & then: 개정된 약관만 알려 주고, 가입 단계와 다른 기능은 그대로다
+			mockMvc.perform(get("/api/v1/me").cookie(active))
+				.andExpect(jsonPath("$.status").value("ACTIVE"))
+				.andExpect(jsonPath("$.reconsentTermsIds.length()").value(1))
+				.andExpect(jsonPath("$.reconsentTermsIds[0]").value(revisedId));
+			mockMvc.perform(post("/api/v1/conversations").cookie(active)).andExpect(status().isCreated());
+
+			// 다시 동의하면 더 묻지 않고, 이전 버전의 동의 기록도 남는다
+			agree(active, "{\"agreements\":[{\"termsId\":%d,\"agreed\":true}]}".formatted(revisedId))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.memberStatus").value("ACTIVE"));
+			mockMvc.perform(get("/api/v1/me").cookie(active)).andExpect(jsonPath("$.reconsentTermsIds").isEmpty());
+			assertThat(memberConsentRepository.findTermsIdsByMemberId(memberId)).hasSize(4)
+				.contains(termsIds.get(TermsType.SERVICE), revisedId);
+		}
+		finally {
+			jdbcTemplate.update("DELETE FROM member_consents WHERE terms_id = ?", revisedId);
+			jdbcTemplate.update("DELETE FROM terms WHERE id = ?", revisedId);
+		}
 	}
 
 	@Test

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -87,13 +88,14 @@ public class GuestMigrationService {
 	 * 비회원의 현재 대화를 회원에게 옮긴다. 세션이 끝났거나 질문한 대화가 없으면 아무것도 하지 않는다.
 	 *
 	 * @param guestId 비회원 쿠키 값
+	 * @param viewedId 로그인을 누를 때 보고 있던 대화 ID. 모르면 {@code null}이다.
 	 * @return 옮긴 대화 ID
 	 */
-	public Optional<String> move(String guestId, long memberId) {
+	public Optional<String> move(String guestId, long memberId, @Nullable String viewedId) {
 		if (this.guestSessionService.find(guestId).isEmpty()) {
 			return Optional.empty();
 		}
-		GuestConversationRecords records = endRunningTurns(guestId).orElse(null);
+		GuestConversationRecords records = endRunningTurns(guestId, viewedId).orElse(null);
 		if (records == null) {
 			return Optional.empty();
 		}
@@ -114,9 +116,9 @@ public class GuestMigrationService {
 	 * 옮길 대화의 실행 중 턴을 중단 처리하고 질문 수를 돌려준다. 옮기기 전에 Valkey에 먼저 저장해, 이전하는 사이에 도착한
 	 * 완료 보고가 옮기지 않은 답변을 저장하고 성공으로 응답하지 않게 한다.
 	 */
-	private Optional<GuestConversationRecords> endRunningTurns(String guestId) {
+	private Optional<GuestConversationRecords> endRunningTurns(String guestId, @Nullable String viewedId) {
 		for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-			GuestConversationRecords records = this.store.findConversationToMove(guestId).orElse(null);
+			GuestConversationRecords records = this.store.findConversationToMove(guestId, viewedId).orElse(null);
 			if (records == null) {
 				return Optional.empty();
 			}

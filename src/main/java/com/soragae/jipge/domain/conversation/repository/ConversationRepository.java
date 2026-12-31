@@ -30,15 +30,23 @@ public interface ConversationRepository extends JpaRepository<Conversation, Stri
 	@Query("select c from Conversation c where c.id = :id")
 	Optional<Conversation> findByIdForUpdate(@Param("id") String id);
 
-	/** 회원의 대화 목록 첫 쪽. 마지막 메시지가 최근인 순이고, 시각이 같으면 ID가 큰 순이다. */
-	List<Conversation> findByMemberIdAndStatusOrderByLastMessageAtDescIdDesc(long memberId, ConversationStatus status,
+	/**
+	 * 회원의 대화 목록 첫 쪽. 마지막 메시지가 최근인 순이고, 시각이 같으면 ID가 큰 순이다. 메시지가 없는 빈 대화는 뺀다.
+	 */
+	@Query("""
+			select c from Conversation c
+			where c.memberId = :memberId and c.status = :status
+			  and exists (select 1 from Message m where m.conversationId = c.id)
+			order by c.lastMessageAt desc, c.id desc""")
+	List<Conversation> findFirstPage(@Param("memberId") long memberId, @Param("status") ConversationStatus status,
 			Pageable pageable);
 
-	/** 회원의 대화 목록에서 {@code lastMessageAt}·{@code id}보다 뒤에 오는 쪽을 같은 순서로 읽는다. */
+	/** 회원의 대화 목록에서 {@code lastMessageAt}·{@code id}보다 뒤에 오는 쪽을 같은 조건과 순서로 읽는다. */
 	@Query("""
 			select c from Conversation c
 			where c.memberId = :memberId and c.status = :status
 			  and (c.lastMessageAt < :lastMessageAt or (c.lastMessageAt = :lastMessageAt and c.id < :id))
+			  and exists (select 1 from Message m where m.conversationId = c.id)
 			order by c.lastMessageAt desc, c.id desc""")
 	List<Conversation> findPageAfter(@Param("memberId") long memberId, @Param("status") ConversationStatus status,
 			@Param("lastMessageAt") Instant lastMessageAt, @Param("id") String id, Pageable pageable);

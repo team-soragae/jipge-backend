@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.properties.bind.BindException;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
@@ -48,6 +50,16 @@ class CorsPropertiesTest {
 		assertThatThrownBy(() -> bind("*")).isInstanceOf(BindException.class)
 			.rootCause()
 			.hasMessageContaining("must not contain '*'");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "http://localhost:3000/", "https://jipge.example.com/app", "localhost:3000",
+			"http://localhost:3000,https://jipge.example.com/" })
+	void 출처가_아닌_주소가_있으면_실패한다(String allowedOrigins) {
+		// when & then: 브라우저의 Origin과 일치하지 않아 요청이 모두 막히므로 시작할 때 알린다
+		assertThatThrownBy(() -> bind(allowedOrigins)).isInstanceOf(BindException.class)
+			.rootCause()
+			.hasMessageContaining("without a path or trailing slash");
 	}
 
 	private CorsProperties bind(String allowedOrigins) {

@@ -107,7 +107,10 @@ class PinFlowTest {
 			.andExpect(jsonPath("$[0].componentId").value(componentId))
 			.andExpect(jsonPath("$[0].conversationId").value(conversationId))
 			.andExpect(jsonPath("$[0].type").value("RegionRecommendationCard"))
+			.andExpect(jsonPath("$[0].schemaVersion").value(1))
 			.andExpect(jsonPath("$[0].props.regions[0].name").value("역삼동"))
+			.andExpect(jsonPath("$[0].fallbackText").value("추천 지역 1곳"))
+			.andExpect(jsonPath("$[0].status").value("ACTIVE"))
 			.andExpect(jsonPath("$[0].pinnedAt").isNotEmpty());
 	}
 

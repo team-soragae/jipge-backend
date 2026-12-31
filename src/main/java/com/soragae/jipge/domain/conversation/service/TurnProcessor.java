@@ -170,7 +170,7 @@ class TurnProcessor {
 		Message assistantMessage = saveAssistantMessage(records, turn, request.assistantMessage(),
 				MessageStatus.COMPLETE, now);
 		saveResultsAndCards(records, turn, assistantMessage, request.results(), request.components(),
-				request.supersedes(), now);
+				request.supersedes(), true, now);
 
 		boolean conditionsChanged = ConversationStates
 			.conditionsChanged(this.stateCodec.decode(conversation.getId(), conversation.getState()), request.state());
@@ -199,7 +199,7 @@ class TurnProcessor {
 		String partialText = (request.partialText() == null) ? "" : request.partialText();
 		if (!partialText.isBlank() || sizeOf(request.components()) > 0) {
 			Message partial = saveAssistantMessage(records, turn, partialText, MessageStatus.PARTIAL, now);
-			saveResultsAndCards(records, turn, partial, request.results(), request.components(), null, now);
+			saveResultsAndCards(records, turn, partial, request.results(), request.components(), null, false, now);
 			records.conversation().touch(now);
 		}
 		turn.fail(request.code(), toJson(request.trace()), now);
@@ -235,11 +235,16 @@ class TurnProcessor {
 		return message;
 	}
 
-	/** 결과를 먼저 저장하고(카드가 결과를 가리킨다) 카드를 저장한 뒤, 이전 조건 카드를 표시한다. */
+	/**
+	 * 결과를 먼저 저장하고(카드가 결과를 가리킨다) 카드를 저장한 뒤, 이전 조건 카드를 표시한다.
+	 *
+	 * @param strict 쓸 수 없는 결과 ID를 만났을 때 보고를 거부할지. 완료 보고는 거부한다(422). 실패 보고는 턴을 끝내는 마지막
+	 *        수단이라, 거부하면 턴이 실행 중으로 남고 중단된 답변도 잃는다. 그래서 그 결과를 빼고 저장한다.
+	 */
 	private void saveResultsAndCards(ConversationRecords records, Turn turn, Message message,
 			@Nullable List<ResultPayload> results, @Nullable List<CardPayload> cards,
-			@Nullable List<String> supersedes, Instant now) {
-		Set<String> knownResultIds = saveResults(records, turn, results, now);
+			@Nullable List<String> supersedes, boolean strict, Instant now) {
+		Set<String> knownResultIds = saveResults(records, turn, results, strict, now);
 		// 카드 ID → 그 카드가 대신하는 이전 카드 ID 목록. 보고 전체의 supersedes[]는 대신하는 카드를 알 수 없다.
 		Map<String, List<String>> supersededBy = new LinkedHashMap<>();
 		int seq = records.lastComponentSeq();
@@ -251,7 +256,7 @@ class TurnProcessor {
 				throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
 			}
 			records.add(new UiComponent(card.componentId(), turn.getConversationId(), message.getId(),
-					resolveResultId(records, turn, card, knownResultIds), card.type(),
+					resolveResultId(records, turn, card, knownResultIds, strict), card.type(),
 					Objects.requireNonNullElse(card.schemaVersion(), 1), props, card.fallbackText(), ++seq, now));
 			if (card.supersedes() != null && !card.supersedes().isEmpty()) {
 				supersededBy.put(card.componentId(), card.supersedes());
@@ -270,12 +275,26 @@ class TurnProcessor {
 		}
 	}
 
-	/** @return 이 보고에서 저장했거나 이미 저장되어 있던 결과 ID */
+	/**
+	 * 새 결과를 저장한다. 이 대화의 주인이 이미 가진 결과면 다시 저장하지 않는다(NFR-014).
+	 *
+	 * @return 이 보고에서 저장했거나 이미 저장되어 있던 결과 ID
+	 * @throws BusinessException {@link CommonErrorCode#VALIDATION_FAILED}: {@code strict}인데 다른 회원의 결과와 같은 ID
+	 */
 	private Set<String> saveResults(ConversationRecords records, Turn turn, @Nullable List<ResultPayload> results,
-			Instant now) {
+			boolean strict, Instant now) {
 		Set<String> saved = new HashSet<>();
 		for (ResultPayload result : (results == null) ? List.<ResultPayload>of() : results) {
-			if (saved.add(result.resultId()) && !records.resultExists(result.resultId())) {
+			boolean exists = records.resultExists(result.resultId());
+			if (exists && !records.ownsResult(result.resultId())) {
+				log.warn("Result id belongs to another member: turnId={}, resultId={}, rejected={}", turn.getId(),
+						result.resultId(), strict);
+				if (strict) {
+					throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
+				}
+				continue;
+			}
+			if (saved.add(result.resultId()) && !exists) {
 				records.add(new AnalysisResult(result.resultId(), records.conversation().getMemberId(),
 						turn.getConversationId(), turn.getId(), ResultSource.CHAT, result.tool(),
 						Objects.requireNonNullElse(result.schemaVersion(), 1),
@@ -291,20 +310,23 @@ class TurnProcessor {
 	}
 
 	/**
-	 * 카드가 가리키는 결과 ID를 확인한다. 저장된 결과가 없으면 {@code null}로 저장한다.
+	 * 카드가 가리키는 결과 ID를 확인한다. 같은 보고의 {@code results[]}에 있거나 이 대화의 주인이 이미 가진 결과여야 한다.
 	 *
-	 * <p>[확인] 명세대로라면 결과 카드의 결과는 같은 보고의 {@code results[]}에 있어야 한다. M1 목업은 결과 없이 카드만
-	 * 보내므로, 얇은 연결을 막지 않도록 거부하지 않고 결과 연결만 뺀다. 결과 저장을 붙이면 검사 실패(422)로 바꾼다.
+	 * @return 확인한 결과 ID. 입력 카드이거나, {@code strict}가 아닌데 쓸 수 없는 결과면 {@code null}이다.
+	 * @throws BusinessException {@link CommonErrorCode#VALIDATION_FAILED}: {@code strict}인데 쓸 수 없는 결과
 	 */
 	private @Nullable String resolveResultId(ConversationRecords records, Turn turn, CardPayload card,
-			Set<String> knownResultIds) {
+			Set<String> knownResultIds, boolean strict) {
 		String resultId = card.resultId();
 		if (resultId == null || knownResultIds.contains(resultId)) {
 			return resultId;
 		}
 		if (!records.ownsResult(resultId)) {
-			log.warn("Card saved without result link: turnId={}, componentId={}, resultId={}", turn.getId(),
-					card.componentId(), resultId);
+			log.warn("Card points to an unusable result: turnId={}, componentId={}, resultId={}, rejected={}",
+					turn.getId(), card.componentId(), resultId, strict);
+			if (strict) {
+				throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
+			}
 			return null;
 		}
 		return resultId;

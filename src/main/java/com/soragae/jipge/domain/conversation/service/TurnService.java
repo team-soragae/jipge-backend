@@ -114,7 +114,7 @@ public class TurnService {
 	 * @throws BusinessException {@link CommonErrorCode#NOT_FOUND}: 없는 턴.
 	 *         {@link ConversationErrorCode#TURN_NOT_RUNNING}: 이미 실패·중단 처리된 턴.
 	 *         {@link ConversationErrorCode#STATE_VERSION_CONFLICT}: {@code baseStateVersion}이 현재 버전과 다름.
-	 *         {@link CommonErrorCode#VALIDATION_FAILED}: {@code state}·카드 검사 실패. 재시도해도 같으므로 FastAPI는
+	 *         {@link CommonErrorCode#VALIDATION_FAILED}: {@code state}·카드·결과 검사 실패. 재시도해도 같으므로 FastAPI는
 	 *         실패 보고로 끝낸다.
 	 */
 	@Transactional

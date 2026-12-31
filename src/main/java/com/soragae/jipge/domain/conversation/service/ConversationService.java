@@ -49,9 +49,10 @@ import tools.jackson.databind.node.ObjectNode;
 @Service
 public class ConversationService {
 
-	/** 대화 기록을 한 번에 읽는 기본 개수와 상한. */
+	/** 대화 기록을 한 번에 읽는 기본 개수. */
 	public static final int DEFAULT_PAGE_SIZE = 50;
 
+	/** 대화 기록과 대화 목록을 한 번에 읽는 상한. */
 	public static final int MAX_PAGE_SIZE = 100;
 
 	/** 대화 목록을 한 번에 읽는 기본 개수(API 명세). */
@@ -108,18 +109,20 @@ public class ConversationService {
 	/**
 	 * 회원의 대화 목록을 마지막 메시지가 최근인 순으로 조회한다(REQ-060). 삭제한 대화는 나오지 않는다.
 	 *
+	 * <p>프론트엔드는 새 대화 화면을 열 때 조건을 미리 채우려고 대화를 먼저 만든다. 아직 아무것도 보내지 않은 이런 대화는
+	 * 뺀다. 조건 입력 카드만 제출한 대화는 제목이 없어도 나온다.
+	 *
 	 * @param cursor 앞 쪽 응답의 {@code nextCursor}. {@code null}이면 첫 쪽이다.
-	 * @param size 읽을 개수(1 이상)
+	 * @param size 읽을 개수(1~{@value #MAX_PAGE_SIZE})
 	 * @throws BusinessException {@link CommonErrorCode#VALIDATION_FAILED}: 서버가 준 값이 아닌 {@code cursor}.
 	 */
 	@Transactional(readOnly = true)
 	public ConversationListResponse list(long memberId, @Nullable String cursor, int size) {
-		// 한 개 더 읽어 다음 쪽이 있는지 확인한다. size가 int 최댓값이면 더할 수 없으므로 그대로 읽는다.
-		PageRequest page = PageRequest.ofSize((int) Math.min(size + 1L, Integer.MAX_VALUE));
+		// 한 개 더 읽어 다음 쪽이 있는지 확인한다.
+		PageRequest page = PageRequest.ofSize(size + 1);
 		List<Conversation> found;
 		if (cursor == null) {
-			found = this.conversationRepository.findByMemberIdAndStatusOrderByLastMessageAtDescIdDesc(memberId,
-					ConversationStatus.ACTIVE, page);
+			found = this.conversationRepository.findFirstPage(memberId, ConversationStatus.ACTIVE, page);
 		}
 		else {
 			ConversationCursor after = ConversationCursor.decode(cursor);

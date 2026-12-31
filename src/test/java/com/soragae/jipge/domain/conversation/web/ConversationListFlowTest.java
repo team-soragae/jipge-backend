@@ -92,11 +92,13 @@ class ConversationListFlowTest {
 
 	@Test
 	void 대화_목록은_마지막_메시지가_최근인_순서이고_커서로_이어_읽는다() throws Exception {
-		// given: 대화 셋을 만들고, 가장 먼저 만든 대화에 질문한다
+		// given: 대화 셋에 질문하고, 가장 먼저 만든 대화에 마지막으로 질문한다
 		Cookie session = loginActiveMember();
 		String first = createConversation(session);
 		String second = createConversation(session);
 		String third = createConversation(session);
+		accept(session, second, "cm-1", "두 번째 질문").andExpect(status().isCreated());
+		accept(session, third, "cm-1", "세 번째 질문").andExpect(status().isCreated());
 		accept(session, first, "cm-1", "강남 근처 월세 추천해줘").andExpect(status().isCreated());
 
 		// when
@@ -107,7 +109,7 @@ class ConversationListFlowTest {
 			.andExpect(jsonPath("$.items[0].title").value("강남 근처 월세 추천해줘"))
 			.andExpect(jsonPath("$.items[0].lastMessageAt").isNotEmpty())
 			.andExpect(jsonPath("$.items[1].id").value(third))
-			.andExpect(jsonPath("$.items[1].title").isEmpty())
+			.andExpect(jsonPath("$.items[1].title").value("세 번째 질문"))
 			.andExpect(jsonPath("$.nextCursor").isNotEmpty()));
 
 		// then: 다음 쪽은 남은 대화 하나이고 더 읽을 것이 없다
@@ -120,10 +122,35 @@ class ConversationListFlowTest {
 	}
 
 	@Test
+	void 조건_카드만_제출한_대화는_제목_없이_보이고_아무것도_보내지_않은_대화는_보이지_않는다() throws Exception {
+		// given: 새 대화 화면만 연 대화와, 조건 입력 카드를 제출한 대화
+		Cookie session = loginActiveMember();
+		String submitted = createConversation(session);
+		createConversation(session);
+		mockMvc
+			.perform(post("/internal/v1/conversations/{id}/turns", submitted)
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + session.getValue())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"clientMessageId":"cm-1","input":{"type":"onboarding","expectedStateVersion":0,
+						 "conditions":{"budget":{"monthlyRentMaxKrw":600000}}}}"""))
+			.andExpect(status().isCreated());
+
+		// when & then: 빈 대화는 쪽을 나눌 때도 세지 않는다
+		mockMvc.perform(get("/api/v1/conversations?size=1").cookie(session))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items.length()").value(1))
+			.andExpect(jsonPath("$.items[0].id").value(submitted))
+			.andExpect(jsonPath("$.items[0].title").isEmpty())
+			.andExpect(jsonPath("$.nextCursor").isEmpty());
+	}
+
+	@Test
 	void 대화가_없으면_빈_목록이고_다른_회원의_대화는_보이지_않는다() throws Exception {
 		// given
 		Cookie session = loginActiveMember();
-		createConversation(loginActiveMember());
+		Cookie other = loginActiveMember();
+		accept(other, createConversation(other), "cm-1", "질문").andExpect(status().isCreated());
 
 		// when & then: size를 보내지 않으면 기본 개수로 읽는다
 		mockMvc.perform(get("/api/v1/conversations").cookie(session))
@@ -218,6 +245,7 @@ class ConversationListFlowTest {
 		long memberId = createdMemberIds.getLast();
 		String conversationId = createConversation(session);
 		String kept = createConversation(session);
+		accept(session, kept, "cm-1", "남겨 둘 질문").andExpect(status().isCreated());
 		String componentId = newId("cmp_");
 		complete(turnIdOf(accept(session, conversationId, "cm-1", "지역 추천해줘")), EMPTY_STATE, card(componentId))
 			.andExpect(status().isOk());
@@ -252,7 +280,7 @@ class ConversationListFlowTest {
 	void 목록의_size와_cursor가_잘못되면_거부한다() throws Exception {
 		Cookie session = loginActiveMember();
 
-		for (String query : List.of("size=0", "size=-1", "size=abc", "cursor=not-a-cursor")) {
+		for (String query : List.of("size=0", "size=-1", "size=101", "size=abc", "cursor=not-a-cursor")) {
 			mockMvc.perform(get("/api/v1/conversations?" + query).cookie(session))
 				.andExpect(status().isUnprocessableContent())
 				.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
@@ -260,11 +288,11 @@ class ConversationListFlowTest {
 	}
 
 	@Test
-	void 목록의_size가_int_최댓값이어도_모두_돌려준다() throws Exception {
+	void 목록의_size는_100까지_받는다() throws Exception {
 		Cookie session = loginActiveMember();
-		mockMvc.perform(post("/api/v1/conversations").cookie(session)).andExpect(status().isCreated());
+		accept(session, createConversation(session), "cm-1", "질문").andExpect(status().isCreated());
 
-		mockMvc.perform(get("/api/v1/conversations?size=" + Integer.MAX_VALUE).cookie(session))
+		mockMvc.perform(get("/api/v1/conversations?size=100").cookie(session))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.items.length()").value(1))
 			.andExpect(jsonPath("$.nextCursor").isEmpty());

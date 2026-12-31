@@ -33,9 +33,6 @@ public class MemberRegistrationService {
 	/** {@code member_profiles.email} 컬럼 길이. RFC 5321의 이메일 주소 최대 길이다. */
 	static final int EMAIL_MAX_LENGTH = 320;
 
-	/** {@code member_profiles.profile_image_url} 컬럼 길이. */
-	static final int PROFILE_IMAGE_URL_MAX_LENGTH = 500;
-
 	private final MemberRepository memberRepository;
 
 	private final MemberProfileRepository memberProfileRepository;
@@ -71,7 +68,8 @@ public class MemberRegistrationService {
 	 * <ul>
 	 *   <li>닉네임: 계정 이름의 앞뒤 공백을 지우고 {@value MemberProfile#NICKNAME_MAX_LENGTH}자로 자른다. 이름이 없으면
 	 *       {@value #DEFAULT_NICKNAME}을 쓴다.</li>
-	 *   <li>이메일·프로필 이미지 주소: 컬럼 길이를 넘으면 잘린 값이 잘못된 주소가 되므로 자르지 않고 저장하지 않는다.</li>
+	 *   <li>이메일: 컬럼 길이를 넘으면 잘린 값이 잘못된 주소가 되므로 자르지 않고 저장하지 않는다.</li>
+	 *   <li>프로필 이미지 주소: 보여 주는 화면이 없으므로 수집하지 않는다(정책정의서 10절).</li>
 	 * </ul>
 	 *
 	 * @param account 제공자가 확인한 계정 정보
@@ -83,8 +81,7 @@ public class MemberRegistrationService {
 	public LoginMember register(SocialAccount account) {
 		Member member = memberRepository.save(Member.createPending());
 		memberProfileRepository.save(new MemberProfile(member, toNickname(account.name()),
-				limitLength(account.email(), EMAIL_MAX_LENGTH),
-				limitLength(account.profileImageUrl(), PROFILE_IMAGE_URL_MAX_LENGTH)));
+				limitLength(account.email(), EMAIL_MAX_LENGTH), null));
 		// 고유 제약 위반을 커밋 시점이 아니라 여기서 드러내 호출하는 쪽이 같은 예외 타입으로 처리하게 한다.
 		memberIdentityRepository
 			.saveAndFlush(new MemberIdentity(member, account.provider(), account.providerUid()));

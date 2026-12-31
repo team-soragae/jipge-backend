@@ -76,7 +76,7 @@ public class TestLoginController {
 		}
 		LoginMember member = this.testMemberService.getOrCreate(account);
 		this.authSessionService.start(request, response, member.memberId(), member.role(), member.status());
-		this.guestLoginMigrator.moveConversation(request, member.memberId());
+		this.guestLoginMigrator.moveConversation(request, member.memberId(), ReturnPaths.DEFAULT_PATH);
 		// 테스트 회원은 구글 계정으로 가입시킨다(TestMemberService)
 		this.loginHistoryService.record(request, "google", member.memberId(), LoginResult.SUCCESS);
 		log.info("Test login: memberId={}, account={}, newlyRegistered={}", member.memberId(), account,

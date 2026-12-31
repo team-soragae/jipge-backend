@@ -113,7 +113,7 @@ class HousingProfileFlowTest {
 		save(session, """
 				{"regionCode":"11680","regionName":"강남구","depositMax":20000000,"monthlyRentMax":600000,"maintenanceFeeMax":0,
 				 "birthYear":2000,"residenceCode":"11110","residenceName":"종로구","householdSize":1,"ownsHouse":false,"isHouseholdHead":true,
-				 "maritalStatus":"SINGLE","carValue":0,"expectedVersion":0}""")
+				 "maritalStatus":"PREVIOUSLY_MARRIED","carValue":0,"expectedVersion":0}""")
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.version").value(1));
 
@@ -136,7 +136,7 @@ class HousingProfileFlowTest {
 			.andExpect(jsonPath("$.householdSize").value(1))
 			.andExpect(jsonPath("$.ownsHouse").value(false))
 			.andExpect(jsonPath("$.isHouseholdHead").value(true))
-			.andExpect(jsonPath("$.maritalStatus").value("SINGLE"))
+			.andExpect(jsonPath("$.maritalStatus").value("PREVIOUSLY_MARRIED"))
 			.andExpect(jsonPath("$.carValue").value(0));
 	}
 

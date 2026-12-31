@@ -174,6 +174,17 @@ class RunFlowTest {
 	}
 
 	@Test
+	void 결과_출력_조회는_위험분석이_아닌_결과를_없는_결과로_응답한다() throws Exception {
+		long memberId = registerActiveMember();
+		String resultId = newId();
+		complete(memberId, result(resultId, "judge_eligibility"), null).andExpect(status().isCreated());
+
+		mockMvc.perform(get("/internal/v1/results/{id}", resultId).param("memberId", Long.toString(memberId)))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value("NOT_FOUND"));
+	}
+
+	@Test
 	void 결과_출력_조회는_회원_ID가_없거나_숫자가_아니면_거부한다() throws Exception {
 		// given
 		long memberId = registerActiveMember();
