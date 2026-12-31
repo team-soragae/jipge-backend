@@ -103,8 +103,8 @@ class TurnProcessor {
 			Message userMessage = records.findLastMessage(existing.getId(), MessageRole.USER)
 				.orElseThrow(() -> new IllegalStateException("User message is missing: turnId=" + existing.getId()));
 			log.info("Turn accept replayed: turnId={}, status={}", existing.getId(), existing.getStatus());
-			return new AcceptedTurn(toAcceptResponse(records, subject, profile, existing, userMessage), existing, true,
-					List.of());
+			return new AcceptedTurn(toAcceptResponse(records, subject, profile, existing, userMessage, true), existing,
+					true, List.of());
 		}
 
 		Instant now = Instant.now(this.clock);
@@ -125,7 +125,7 @@ class TurnProcessor {
 			conversation.assignTitleIfAbsent(input.text());
 		}
 		conversation.touch(now);
-		return new AcceptedTurn(toAcceptResponse(records, subject, profile, turn, userMessage), turn, false,
+		return new AcceptedTurn(toAcceptResponse(records, subject, profile, turn, userMessage, false), turn, false,
 				interrupted);
 	}
 
@@ -333,13 +333,13 @@ class TurnProcessor {
 	}
 
 	private TurnAcceptResponse toAcceptResponse(ConversationRecords records, Subject subject,
-			@Nullable HousingProfileSnapshot profile, Turn turn, Message userMessage) {
+			@Nullable HousingProfileSnapshot profile, Turn turn, Message userMessage, boolean replayed) {
 		Conversation conversation = records.conversation();
 		return new TurnAcceptResponse(turn.getId(), userMessage.getId(),
 				this.turnTokenService.issue(turn.getId()), subject, profile, conversation.getStateVersion(),
 				ConversationStates.withShownResults(
 						this.stateCodec.decode(conversation.getId(), conversation.getState()), riskReports(records)),
-				recentMessages(records, turn.getId()));
+				recentMessages(records, turn.getId()), replayed);
 	}
 
 	/**

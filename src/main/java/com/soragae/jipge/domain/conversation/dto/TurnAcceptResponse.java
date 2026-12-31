@@ -22,9 +22,11 @@ import tools.jackson.databind.JsonNode;
  * @param stateVersion 현재 조건 버전. 완료 보고의 {@code baseStateVersion}으로 돌려준다.
  * @param state 현재 대화 상태
  * @param recentMessages 최근 5턴의 메시지(오래된 순). 방금 접수한 입력은 들어 있지 않다.
+ * @param replayed 같은 {@code clientMessageId}로 이미 접수한 턴인지. 새로 접수했으면 {@code false}다.
  */
 public record TurnAcceptResponse(String turnId, String userMessageId, String turnToken, Subject subject,
-		@Nullable HousingProfileSnapshot profile, int stateVersion, JsonNode state, List<RecentMessage> recentMessages) {
+		@Nullable HousingProfileSnapshot profile, int stateVersion, JsonNode state, List<RecentMessage> recentMessages,
+		boolean replayed) {
 
 	/**
 	 * 요청한 사용자.

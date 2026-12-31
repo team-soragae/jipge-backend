@@ -133,11 +133,13 @@ class TurnFlowTest {
 		// given
 		Cookie session = loginActiveMember();
 		String conversationId = createConversation(session);
-		String turnId = turnIdOf(accept(session, conversationId, "cm-1", "첫 질문"));
+		String turnId = turnIdOf(
+				accept(session, conversationId, "cm-1", "첫 질문").andExpect(jsonPath("$.replayed").value(false)));
 
 		// when & then: 실행 중이어도 같은 요청의 재전송은 같은 턴으로 응답한다
 		accept(session, conversationId, "cm-1", "첫 질문").andExpect(status().isCreated())
-			.andExpect(jsonPath("$.turnId").value(turnId));
+			.andExpect(jsonPath("$.turnId").value(turnId))
+			.andExpect(jsonPath("$.replayed").value(true));
 		mockMvc.perform(get("/api/v1/conversations/{id}/messages", conversationId).cookie(session))
 			.andExpect(jsonPath("$.messages.length()").value(1));
 	}
