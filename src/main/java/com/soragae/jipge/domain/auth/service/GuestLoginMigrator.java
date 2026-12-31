@@ -1,5 +1,9 @@
 package com.soragae.jipge.domain.auth.service;
 
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -20,6 +24,8 @@ import jakarta.servlet.http.HttpServletRequest;
 @Component
 public class GuestLoginMigrator {
 
+	private static final Pattern CHAT_PATH = Pattern.compile("/chat/(c_[0-9A-Za-z]+)/?(?:[?#].*)?");
+
 	private static final Logger log = LoggerFactory.getLogger(GuestLoginMigrator.class);
 
 	private final AuthCookies authCookies;
@@ -31,15 +37,26 @@ public class GuestLoginMigrator {
 		this.guestMigrationService = guestMigrationService;
 	}
 
-	/** 세션을 만든 뒤에 부른다. 예외를 던지지 않는다. */
-	public void moveConversation(HttpServletRequest request, long memberId) {
+	/**
+	 * 세션을 만든 뒤에 부른다. 예외를 던지지 않는다.
+	 *
+	 * @param returnTo 로그인 후 돌아갈 화면 경로. 대화 화면이면 그 대화를 옮긴다.
+	 */
+	public void moveConversation(HttpServletRequest request, long memberId, String returnTo) {
 		try {
 			this.authCookies.readGuest(request)
-				.ifPresent((guestId) -> this.guestMigrationService.move(guestId, memberId));
+				.ifPresent((guestId) -> this.guestMigrationService.move(guestId, memberId,
+						viewedConversationId(returnTo)));
 		}
 		catch (RuntimeException ex) {
 			log.error("Guest conversation could not be moved: memberId={}", memberId, ex);
 		}
+	}
+
+	/** 대화 화면(S03) 경로 {@code /chat/{대화 ID}}에서 대화 ID를 꺼낸다. 다른 화면이면 {@code null}이다. */
+	static @Nullable String viewedConversationId(String returnTo) {
+		Matcher matcher = CHAT_PATH.matcher(returnTo);
+		return matcher.matches() ? matcher.group(1) : null;
 	}
 
 }

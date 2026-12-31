@@ -87,7 +87,7 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
 					OAuth2LoginFailureHandler.loginPath(LoginFailure.OAUTH_FAILED, returnTo));
 			return;
 		}
-		this.guestLoginMigrator.moveConversation(request, loginMember.memberId());
+		this.guestLoginMigrator.moveConversation(request, loginMember.memberId(), returnTo);
 		this.loginHistoryService.record(request, token.getAuthorizedClientRegistrationId(), loginMember.memberId(),
 				LoginResult.SUCCESS);
 

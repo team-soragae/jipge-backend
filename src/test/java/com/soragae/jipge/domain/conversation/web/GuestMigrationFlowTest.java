@@ -132,7 +132,7 @@ class GuestMigrationFlowTest {
 		// when
 		long memberId = register(MemberStatus.ACTIVE);
 		Cookie session = login(memberId, MemberStatus.ACTIVE);
-		migrator.moveConversation(requestWith(guest), memberId);
+		migrator.moveConversation(requestWith(guest), memberId, "/");
 
 		// then: 회원으로 조회한 값이 비회원일 때와 같고 목록에 보인다
 		assertThat(withoutNanos(client.read(client.getAs(session, "/api/v1/conversations/{id}", moved)), "lastMessageAt"))
@@ -166,8 +166,44 @@ class GuestMigrationFlowTest {
 		client.complete(turn.get("turnId").asString(), "이어진 답변", state, 1, "[]", "[]").andExpect(status().isOk());
 
 		// 다시 로그인해도 달라지지 않는다
-		migrator.moveConversation(requestWith(guest), memberId);
+		migrator.moveConversation(requestWith(guest), memberId, "/");
 		client.getAs(session, "/api/v1/conversations").andExpect(jsonPath("$.items.length()").value(1));
+	}
+
+	@Test
+	void 보고_있던_대화가_있으면_마지막으로_질문한_대화_대신_그_대화를_옮긴다() throws Exception {
+		Cookie guest = client.startSession();
+		String viewed = client.createConversation(guest);
+		client.complete(client.acceptedTurnId(guest, viewed, "cm-1"), "답변").andExpect(status().isOk());
+		String latest = client.createConversation(guest);
+		client.complete(client.acceptedTurnId(guest, latest, "cm-2"), "답변").andExpect(status().isOk());
+		long memberId = register(MemberStatus.ACTIVE);
+
+		migrator.moveConversation(requestWith(guest), memberId, "/chat/" + viewed);
+
+		assertThat(messageCount(viewed)).isEqualTo(2);
+		assertThat(messageCount(latest)).isZero();
+		client.getAs(guest, "/api/v1/conversations/{id}", latest).andExpect(status().isOk());
+	}
+
+	@Test
+	void 보고_있던_대화가_비었거나_본인_것이_아니면_마지막으로_질문한_대화를_옮긴다() throws Exception {
+		Cookie stranger = client.startSession();
+		String others = client.createConversation(stranger);
+		client.complete(client.acceptedTurnId(stranger, others, "cm-1"), "답변").andExpect(status().isOk());
+
+		for (boolean viewsOthers : new boolean[] { true, false }) {
+			Cookie guest = client.startSession();
+			String asked = client.createConversation(guest);
+			client.complete(client.acceptedTurnId(guest, asked, "cm-1"), "답변").andExpect(status().isOk());
+			String viewed = viewsOthers ? others : client.createConversation(guest);
+
+			migrator.moveConversation(requestWith(guest), register(MemberStatus.ACTIVE), "/chat/" + viewed);
+
+			assertThat(messageCount(asked)).isEqualTo(2);
+		}
+		assertThat(messageCount(others)).isZero();
+		client.getAs(stranger, "/api/v1/conversations/{id}", others).andExpect(status().isOk());
 	}
 
 	@Test
@@ -178,7 +214,7 @@ class GuestMigrationFlowTest {
 		long memberId = register(MemberStatus.PENDING);
 
 		// 약관 동의 전 회원도 옮긴다
-		migrator.moveConversation(requestWith(guest), memberId);
+		migrator.moveConversation(requestWith(guest), memberId, "/");
 
 		assertThat(jdbcTemplate.queryForObject("SELECT status FROM turns WHERE id = ?", String.class, turnId))
 			.isEqualTo("INTERRUPTED");
@@ -198,13 +234,13 @@ class GuestMigrationFlowTest {
 		client.complete(client.acceptedTurnId(guest, conversationId, "cm-1"), "답변").andExpect(status().isOk());
 
 		// 없는 회원이라 외래 키 오류로 DB 저장이 실패한다
-		assertThatCode(() -> migrator.moveConversation(requestWith(guest), -1)).doesNotThrowAnyException();
+		assertThatCode(() -> migrator.moveConversation(requestWith(guest), -1, "/")).doesNotThrowAnyException();
 
 		client.getAs(guest, "/api/v1/conversations/{id}/messages", conversationId)
 			.andExpect(jsonPath("$.messages.length()").value(2));
 		assertThat(messageCount(conversationId)).isZero();
 		long memberId = register(MemberStatus.ACTIVE);
-		migrator.moveConversation(requestWith(guest), memberId);
+		migrator.moveConversation(requestWith(guest), memberId, "/");
 		assertThat(messageCount(conversationId)).isEqualTo(2);
 	}
 
@@ -215,11 +251,11 @@ class GuestMigrationFlowTest {
 		client.complete(client.acceptedTurnId(guest, conversationId, "cm-1"), "답변").andExpect(status().isOk());
 		long memberId = register(MemberStatus.ACTIVE);
 		doThrow(new QueryTimeoutException("timeout")).when(store).deleteMoved(any());
-		migrator.moveConversation(requestWith(guest), memberId);
+		migrator.moveConversation(requestWith(guest), memberId, "/");
 		assertThat(messageCount(conversationId)).isEqualTo(2);
 		reset(store);
 
-		migrator.moveConversation(requestWith(guest), memberId);
+		migrator.moveConversation(requestWith(guest), memberId, "/");
 
 		client.getAs(guest, "/api/v1/conversations/{id}", conversationId).andExpect(status().isNotFound());
 		assertThat(messageCount(conversationId)).isEqualTo(2);
@@ -231,9 +267,9 @@ class GuestMigrationFlowTest {
 		Cookie unused = client.startSession();
 		client.createConversation(unused);
 
-		migrator.moveConversation(new MockHttpServletRequest(), memberId);
-		migrator.moveConversation(requestWith(new Cookie(GuestTestClient.GUEST_COOKIE, "g_*")), memberId);
-		migrator.moveConversation(requestWith(unused), memberId);
+		migrator.moveConversation(new MockHttpServletRequest(), memberId, "/");
+		migrator.moveConversation(requestWith(new Cookie(GuestTestClient.GUEST_COOKIE, "g_*")), memberId, "/");
+		migrator.moveConversation(requestWith(unused), memberId, "/");
 
 		assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM conversations WHERE member_id = ?", Integer.class,
 				memberId)).isZero();

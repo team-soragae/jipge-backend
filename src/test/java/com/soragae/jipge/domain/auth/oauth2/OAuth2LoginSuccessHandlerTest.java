@@ -56,7 +56,7 @@ class OAuth2LoginSuccessHandlerTest {
 
 		// then
 		verify(authSessionService).start(request, response, 1L, MemberRole.USER, MemberStatus.PENDING);
-		verify(guestLoginMigrator).moveConversation(request, 1L);
+		verify(guestLoginMigrator).moveConversation(request, 1L, "/chat/c_01");
 		verify(loginHistoryService).record(request, "google", 1L, LoginResult.SUCCESS);
 	}
 
