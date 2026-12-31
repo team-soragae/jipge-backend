@@ -164,11 +164,17 @@ class GuestFlowTest {
 	void 턴_규칙은_회원과_같다() throws Exception {
 		Cookie guest = client.startSession();
 		String conversationId = client.createConversation(guest);
-		String turnId = client.acceptedTurnId(guest, conversationId, "cm-1");
+		String turnId = client
+			.read(client.accept(guest, conversationId, "cm-1")
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.replayed").value(false)))
+			.get("turnId")
+			.asString();
 
 		// 재전송은 같은 턴, 실행 중에는 다른 턴을 받지 않는다
 		client.accept(guest, conversationId, "cm-1").andExpect(status().isCreated())
-			.andExpect(jsonPath("$.turnId").value(turnId));
+			.andExpect(jsonPath("$.turnId").value(turnId))
+			.andExpect(jsonPath("$.replayed").value(true));
 		client.accept(guest, conversationId, "cm-2").andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TURN_IN_PROGRESS"));
 		client.complete(turnId, "답변", EMPTY_STATE, 3, "[]", "[]").andExpect(status().isConflict())
