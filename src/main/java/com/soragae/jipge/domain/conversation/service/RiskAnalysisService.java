@@ -31,6 +31,9 @@ public class RiskAnalysisService {
 	/** 이력 목록의 기본 개수(API 명세 "마이페이지": {@code size=20}) */
 	public static final int DEFAULT_LIST_SIZE = 20;
 
+	/** 이력 목록을 한 번에 읽는 상한 */
+	public static final int MAX_LIST_SIZE = 100;
+
 	/** 상세에 함께 주는 안내(API 명세 "마이페이지", D-19) */
 	private static final String NOTICE = "원본 서류는 보관하지 않습니다";
 
@@ -51,13 +54,13 @@ public class RiskAnalysisService {
 	 * 회원의 이력을 최근에 분석한 순으로 조회한다.
 	 *
 	 * @param cursor 앞 쪽 응답의 {@code nextCursor}. {@code null}이면 첫 쪽이다.
-	 * @param size 읽을 개수(1 이상)
+	 * @param size 읽을 개수(1~{@value #MAX_LIST_SIZE})
 	 * @throws BusinessException {@link CommonErrorCode#VALIDATION_FAILED}: 서버가 준 값이 아닌 {@code cursor}.
 	 */
 	@Transactional(readOnly = true)
 	public RiskAnalysisListResponse list(long memberId, @Nullable String cursor, int size) {
-		// 한 개 더 읽어 다음 쪽이 있는지 확인한다. size가 int 최댓값이면 더할 수 없으므로 그대로 읽는다.
-		PageRequest page = PageRequest.ofSize((int) Math.min(size + 1L, Integer.MAX_VALUE));
+		// 한 개 더 읽어 다음 쪽이 있는지 확인한다.
+		PageRequest page = PageRequest.ofSize(size + 1);
 		List<RiskAnalysis> found;
 		if (cursor == null) {
 			found = this.riskAnalysisRepository.findByMemberIdOrderByCreatedAtDescIdDesc(memberId, page);

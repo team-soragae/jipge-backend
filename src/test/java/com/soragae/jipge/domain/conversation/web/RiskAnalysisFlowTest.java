@@ -144,7 +144,7 @@ class RiskAnalysisFlowTest {
 		Cookie session = login(memberId);
 
 		// when & then
-		for (String size : List.of("0", "-1", "abc")) {
+		for (String size : List.of("0", "-1", "101", "abc")) {
 			mockMvc.perform(get(PATH).param("size", size).cookie(session))
 				.andExpect(status().isUnprocessableContent())
 				.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
@@ -152,8 +152,8 @@ class RiskAnalysisFlowTest {
 		mockMvc.perform(get(PATH).param("cursor", "abc").cookie(session))
 			.andExpect(status().isUnprocessableContent())
 			.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-		// 아주 큰 size도 오류가 아니다
-		assertThat(ids(list(session, null, Integer.MAX_VALUE))).hasSize(1);
+		// 상한은 100이다
+		assertThat(ids(list(session, null, 100))).hasSize(1);
 	}
 
 	@Test
