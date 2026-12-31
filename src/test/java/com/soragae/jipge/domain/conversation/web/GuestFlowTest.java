@@ -37,7 +37,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 비회원 세션, 대화, 턴, 탭 실행을 실제 필터 체인과 Valkey로 검증한다(jipge-infra DB·Valkey 필요). */
-@SpringBootTest
+@SpringBootTest(properties = "jipge.guest.enabled=true")
 @AutoConfigureMockMvc
 class GuestFlowTest {
 

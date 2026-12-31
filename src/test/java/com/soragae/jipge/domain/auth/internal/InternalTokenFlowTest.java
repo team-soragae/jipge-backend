@@ -45,7 +45,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * 내부 API 토큰 검사를 켠 상태에서 턴과 실행의 접수·완료 보고를 실제 필터 체인으로 검증한다(jipge-infra DB·Valkey 필요).
  */
-@SpringBootTest(properties = { "jipge.internal-api.enforced=true",
+@SpringBootTest(properties = { "jipge.guest.enabled=true", "jipge.internal-api.enforced=true",
 		"jipge.internal-api.ai-api-token=" + InternalTokenFlowTest.API_TOKEN,
 		"jipge.internal-api.ai-worker-token=" + InternalTokenFlowTest.WORKER_TOKEN })
 @AutoConfigureMockMvc

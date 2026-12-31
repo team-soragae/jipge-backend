@@ -35,7 +35,7 @@ import tools.jackson.databind.json.JsonMapper;
  * 비회원의 세션·IP 질문 상한을 실제 Valkey로 검증한다(jipge-infra DB·Valkey 필요). 상한은 세션 2회, IP 3회로 줄이고,
  * 보고가 없는 턴은 바로 중단 처리되게 한다.
  */
-@SpringBootTest(properties = { "jipge.guest.question-limit=2", "jipge.guest.ip-daily-limit=3",
+@SpringBootTest(properties = { "jipge.guest.enabled=true", "jipge.guest.question-limit=2", "jipge.guest.ip-daily-limit=3",
 		"jipge.conversation.running-turn-timeout=1ms" })
 @AutoConfigureMockMvc
 class GuestQuotaFlowTest {

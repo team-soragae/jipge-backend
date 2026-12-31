@@ -54,7 +54,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /** 로그인할 때 비회원 대화를 회원 계정으로 옮기는 과정을 실제 DB와 Valkey로 검증한다(jipge-infra DB·Valkey 필요). */
-@SpringBootTest
+@SpringBootTest(properties = "jipge.guest.enabled=true")
 @AutoConfigureMockMvc
 class GuestMigrationFlowTest {
 

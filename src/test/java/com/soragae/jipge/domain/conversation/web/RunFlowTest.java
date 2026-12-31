@@ -41,7 +41,7 @@ import jakarta.servlet.http.Cookie;
  * <p>FastAPI 작업자가 하는 실행 완료 보고는 테스트가 내부 API를 직접 호출해 대신한다. 값은 모두 합성 데이터이며, 만든
  * 회원을 지우면 결과와 위험분석 이력이 함께 지워진다(ON DELETE CASCADE).
  */
-@SpringBootTest
+@SpringBootTest(properties = "jipge.guest.enabled=true")
 @AutoConfigureMockMvc
 class RunFlowTest {
 

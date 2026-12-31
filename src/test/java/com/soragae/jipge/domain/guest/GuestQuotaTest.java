@@ -32,7 +32,7 @@ class GuestQuotaTest {
 
 	private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
-	private final GuestQuota quota = new GuestQuota(new GuestProperties(Duration.ofHours(24), 7, 30),
+	private final GuestQuota quota = new GuestQuota(new GuestProperties(true, Duration.ofHours(24), 7, 30),
 			new IpHasher(new byte[32]), this.jsonMapper, Clock.fixed(BEFORE_MIDNIGHT, ZoneOffset.UTC));
 
 	@Test
@@ -42,10 +42,10 @@ class GuestQuotaTest {
 			.forEach(environment.getPropertySources()::addLast);
 
 		assertThat(Binder.get(environment).bind("jipge.guest", GuestProperties.class).get())
-			.isEqualTo(new GuestProperties(Duration.ofHours(24), 10, 30));
-		assertThatThrownBy(() -> new GuestProperties(Duration.ZERO, 10, 30)).hasMessageContaining("session-ttl");
-		assertThatThrownBy(() -> new GuestProperties(Duration.ofHours(24), 0, 30)).hasMessageContaining("question-limit");
-		assertThatThrownBy(() -> new GuestProperties(Duration.ofHours(24), 10, 0)).hasMessageContaining("ip-daily-limit");
+			.isEqualTo(new GuestProperties(false, Duration.ofHours(24), 10, 30));
+		assertThatThrownBy(() -> new GuestProperties(true, Duration.ZERO, 10, 30)).hasMessageContaining("session-ttl");
+		assertThatThrownBy(() -> new GuestProperties(true, Duration.ofHours(24), 0, 30)).hasMessageContaining("question-limit");
+		assertThatThrownBy(() -> new GuestProperties(true, Duration.ofHours(24), 10, 0)).hasMessageContaining("ip-daily-limit");
 	}
 
 	@Test

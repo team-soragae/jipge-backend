@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 
 import com.soragae.jipge.domain.conversation.support.Ulids;
 import com.soragae.jipge.global.exception.BusinessException;
+import com.soragae.jipge.global.exception.CommonErrorCode;
 
 /**
  * 비회원 세션을 Valkey에 만들고 확인한다(REQ-016, D-16).
@@ -64,8 +65,13 @@ public class GuestSessionService {
 		this.clock = clock;
 	}
 
-	/** 새 비회원 세션을 만든다. */
+	/**
+	 * 새 비회원 세션을 만든다.
+	 *
+	 * @throws BusinessException {@link CommonErrorCode#LOGIN_REQUIRED}: 비회원 이용을 받지 않음(외부 테스트)
+	 */
 	public GuestSession create() {
+		requireEnabled();
 		Instant now = Instant.now(this.clock);
 		String guestId = Ulids.next(ID_PREFIX, now.toEpochMilli());
 		Instant expiresAt = Instant.ofEpochMilli(now.plus(this.properties.sessionTtl()).toEpochMilli());
@@ -90,10 +96,18 @@ public class GuestSessionService {
 	/**
 	 * 유효한 비회원 세션인지 확인한다.
 	 *
-	 * @throws BusinessException {@link GuestErrorCode#GUEST_EXPIRED}: 만료되었거나 서버가 만들지 않은 ID
+	 * @throws BusinessException {@link GuestErrorCode#GUEST_EXPIRED}: 만료되었거나 서버가 만들지 않은 ID.
+	 *         {@link CommonErrorCode#LOGIN_REQUIRED}: 비회원 이용을 받지 않음(외부 테스트)
 	 */
 	public GuestSession require(@Nullable String guestId) {
+		requireEnabled();
 		return find(guestId).orElseThrow(() -> new BusinessException(GuestErrorCode.GUEST_EXPIRED));
+	}
+
+	private void requireEnabled() {
+		if (!this.properties.enabled()) {
+			throw new BusinessException(CommonErrorCode.LOGIN_REQUIRED);
+		}
 	}
 
 	public int questionLimit() {
