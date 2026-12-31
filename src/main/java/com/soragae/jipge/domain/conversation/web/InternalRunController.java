@@ -106,10 +106,10 @@ public class InternalRunController {
 
 	@Operation(summary = "결과 출력 조회",
 			description = "저장된 결과의 출력(analysis_results.output)을 그대로 돌려준다. 위험분석 보고서 질문에 답할 때 "
-					+ "FastAPI 작업자가 쓴다. 회원의 결과만 대상이다.")
+					+ "FastAPI 작업자가 쓴다. 회원의 위험분석 결과만 대상이다.")
 	@ApiResponse(responseCode = "200", description = "결과 출력(JSON)")
 	@ApiResponse(responseCode = "403", description = "FORBIDDEN_RESOURCE: 서비스 토큰 없음·불일치")
-	@ApiResponse(responseCode = "404", description = "NOT_FOUND: 없는 결과, 그 회원의 결과가 아님")
+	@ApiResponse(responseCode = "404", description = "NOT_FOUND: 없는 결과, 그 회원의 결과가 아님, 위험분석 결과가 아님")
 	@ApiResponse(responseCode = "422", description = "VALIDATION_FAILED: memberId 없음·형식 오류")
 	@AllowedCaller(ServiceCaller.AI_WORKER)
 	@GetMapping("/internal/v1/results/{resultId}")

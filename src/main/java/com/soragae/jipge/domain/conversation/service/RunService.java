@@ -47,6 +47,9 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class RunService {
 
+	/** 위험분석 결과의 Tool 이름(jipge-ai Tool 명세). */
+	private static final String RISK_TOOL = "analyze_risk";
+
 	private static final Logger log = LoggerFactory.getLogger(RunService.class);
 
 	private final AnalysisResultRepository analysisResultRepository;
@@ -195,14 +198,16 @@ public class RunService {
 	 * FastAPI 작업자가 보고서 질문에 답할 때 읽는 결과 출력({@code analysis_results.output})을 조회한다(API 명세 "Spring
 	 * 내부 API"). 이름을 마스킹해 저장한 보고서를 그대로 돌려준다.
 	 *
+	 * <p>위험분석 보고서만 조회할 수 있다. 다른 Tool의 결과에는 이 경로로 읽을 일이 없는 판정 입력·근거가 담긴다.
+	 *
 	 * <p>다른 회원의 결과도 없는 결과와 같이 404로 응답한다. 결과 ID가 있는지를 다른 회원 ID로 알아낼 수 없게 한다.
 	 *
-	 * @throws BusinessException {@link CommonErrorCode#NOT_FOUND}: 없는 결과, 다른 회원의 결과.
+	 * @throws BusinessException {@link CommonErrorCode#NOT_FOUND}: 없는 결과, 다른 회원의 결과, 위험분석이 아닌 결과.
 	 */
 	@Transactional(readOnly = true)
 	public JsonNode getOutput(long memberId, String resultId) {
 		AnalysisResult result = this.analysisResultRepository.findById(resultId)
-			.filter((found) -> found.getMemberId() == memberId)
+			.filter((found) -> found.getMemberId() == memberId && RISK_TOOL.equals(found.getTool()))
 			.orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
 		return this.jsonMapper.readTree(result.getOutput());
 	}
