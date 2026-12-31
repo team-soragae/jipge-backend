@@ -18,7 +18,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties("jipge.frontend")
 public record FrontendProperties(String baseUrl) {
 
-	private static final Pattern ORIGIN = Pattern.compile("https?://[^/?#\\s]+");
+	/** 경로와 끝의 {@code /}가 없는 출처(프로토콜 + 호스트 + 포트). */
+	static final Pattern ORIGIN = Pattern.compile("https?://[^/?#\\s]+");
 
 	public FrontendProperties {
 		if (baseUrl == null) {
